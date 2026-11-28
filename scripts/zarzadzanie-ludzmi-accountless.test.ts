@@ -238,6 +238,8 @@ function createZarzadzanieHarness(options: ZarzadzanieHarnessOptions) {
       summaryFilterCallbacks.push(onChange);
     },
     LIST_PREFERENCE_KEYS: { adminSummaryFilter: 'adminSummaryFilter' },
+    readCompanionNestingPreference: () => null,
+    writeCompanionNestingPreference: () => {},
     createSummaryFilter: () => ({}),
     renderSummaryFilter: () => '',
     summaryFilterColumns: () => '',

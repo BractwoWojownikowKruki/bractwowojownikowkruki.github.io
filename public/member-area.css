@@ -1724,11 +1724,13 @@ button.lw-skladka-icon:disabled {
   font-size: 0.85em;
 }
 
-.lw-roster-row--companion .lw-roster-name-cell {
+.lw-roster-row--companion .lw-roster-name-cell,
+.lw-roster-row--companion .czl-companion-name-cell {
   padding-left: 1.35rem;
 }
 
-.lw-roster-row--companion .lw-roster-name-cell::before {
+.lw-roster-row--companion .lw-roster-name-cell::before,
+.lw-roster-row--companion .czl-companion-name-cell::before {
   content: "↳";
   display: inline-block;
   margin-right: 0.45rem;
@@ -1737,6 +1739,14 @@ button.lw-skladka-icon:disabled {
   font-weight: 700;
   line-height: 1;
   vertical-align: -0.04em;
+}
+
+.people-companion-owner td {
+  padding-top: 0.7rem;
+  padding-bottom: 0.25rem;
+  color: var(--text-muted);
+  font-weight: 700;
+  border-bottom: 0;
 }
 
 /* Breathing room between the page's major sections (fee panel, summary, roster, audit log) -

@@ -72,7 +72,7 @@ const elementIds = [
   'skladki-extra-creator', 'skladki-extra-details', 'skladki-extra-history-link', 'skladki-extra-edit',
   'skladki-extra-name-input', 'skladki-extra-amount-input', 'skladki-extra-description-input',
   'skladki-extra-duedate-input', 'skladki-extra-save', 'skladki-extra-delete',
-  'summary-content', 'summary-panel', 'skladki-content', 'skladki-status-filter', 'skladki-table', 'skladki-emeryci',
+  'summary-content', 'summary-panel', 'skladki-content', 'skladki-status-filter', 'skladki-filter-nest-companions', 'skladki-table', 'skladki-emeryci',
   'skladki-emeryci-table', 'skladki-emeryci-heading', 'skladki-wpisowe-panel', 'skladki-year-deadline', 'skladki-extra-deadline',
 ];
 
