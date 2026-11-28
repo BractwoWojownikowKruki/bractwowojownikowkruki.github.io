@@ -1175,7 +1175,6 @@ async function quickAddNew(ownerPersonId, ksywka, lastName, firstName, categoryI
 // fail or produce a network error banner.
 // The choice is global (KRKG-116): saved to localStorage on every change and restored below on load.
 const ROSTER_FILTER_PREFERENCE_FIELDS = ['niezgloszeni', 'zgloszeni'];
-const ROSTER_NESTING_PREFERENCE_FIELDS = ['nested'];
 
 function applyRosterFilter() {
   showNotSignedUp = document.getElementById('roster-filter-niezgloszeni').checked;
@@ -1187,6 +1186,7 @@ function applyRosterFilter() {
 function applyRosterNestingPreference() {
   nestCompanions = document.getElementById('roster-filter-zagniezdz-os-tow').checked;
   writeBooleanPreference(LIST_PREFERENCE_KEYS.wyjazdCompanionNesting, { nested: nestCompanions });
+  writeCompanionNestingPreference(nestCompanions);
   renderRoster(cachedRoster, cachedSignups);
 }
 
@@ -1201,7 +1201,7 @@ if (savedRosterFilter) {
   showSignedUpAndMe = savedRosterFilter.zgloszeni;
 }
 
-const savedRosterNesting = readBooleanPreference(LIST_PREFERENCE_KEYS.wyjazdCompanionNesting, ROSTER_NESTING_PREFERENCE_FIELDS);
+const savedRosterNesting = readCompanionNestingPreference();
 if (savedRosterNesting) {
   nestCompanions = savedRosterNesting.nested;
   document.getElementById('roster-filter-zagniezdz-os-tow').checked = nestCompanions;

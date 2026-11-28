@@ -16,6 +16,7 @@ const LIST_PREFERENCE_KEYS = {
   skladkiStatusFilter: 'kruki_pref_skladki_status_filter',
   wyjazdRosterFilter: 'kruki_pref_wyjazd_roster_filter',
   wyjazdCompanionNesting: 'kruki_pref_wyjazd_companion_nesting',
+  companionNesting: 'kruki_pref_people_companion_nesting',
   spisSummaryFilter: 'kruki_pref_spis_summary_filter',
   wyjazdSummaryFilter: 'kruki_pref_wyjazd_summary_filter',
   skladkiSummaryFilter: 'kruki_pref_skladki_summary_filter',
@@ -63,4 +64,17 @@ function readBooleanPreference(key, fieldNames) {
 
 function writeBooleanPreference(key, value) {
   writeListPreferenceValue(key, value);
+}
+
+// One browser-local choice shared by every list that can show accountless companions. Read the
+// former trip-only key as a migration fallback so existing users keep their selected layout.
+function readCompanionNestingPreference() {
+  const shared = readBooleanPreference(LIST_PREFERENCE_KEYS.companionNesting, ['nested']);
+  return shared ?? readBooleanPreference(LIST_PREFERENCE_KEYS.wyjazdCompanionNesting, ['nested']);
+}
+
+function writeCompanionNestingPreference(nested) {
+  const value = { nested };
+  writeBooleanPreference(LIST_PREFERENCE_KEYS.companionNesting, value);
+  writeBooleanPreference(LIST_PREFERENCE_KEYS.wyjazdCompanionNesting, value);
 }

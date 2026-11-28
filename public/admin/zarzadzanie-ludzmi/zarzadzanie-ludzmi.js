@@ -948,6 +948,14 @@ const accountlessSortState = initSortableTable(document.getElementById('accountl
   },
 });
 
+const accountlessNestingControl = document.getElementById('accountless-filter-nest-companions');
+const savedAccountlessNesting = readCompanionNestingPreference();
+if (savedAccountlessNesting) accountlessNestingControl.checked = savedAccountlessNesting.nested;
+accountlessNestingControl.addEventListener('change', () => {
+  writeCompanionNestingPreference(accountlessNestingControl.checked);
+  if (accountlessTableLoaded) renderAccountless(accountlessCache.persons);
+});
+
 function renderAccountless(persons) {
   accountlessCache.persons = persons;
   const filterHtml = persons.length
@@ -1005,14 +1013,14 @@ function renderAccountless(persons) {
         || compareValues(a.displayLabel, b.displayLabel, 'asc')
         || compareValues(a.person.personId, b.person.personId, 'asc');
     });
-    rowsHtml = sorted.map(({ person, displayLabel, categoryLabel, weaponLabel, sectionLabel, accountLabel }) => {
+    const personRowHtml = ({ person, displayLabel, categoryLabel, weaponLabel, sectionLabel, accountLabel, nested }) => {
       const namePill = personPillHtml({ name: displayLabel, categoryId: person.categoryId, categoryLabel, accountless: true, subline: personSubline(person) });
       // A deactivated person's drawer 404s, so their pill is plain text; an active one opens it.
       const nameCell = person.deleted
         ? namePill
         : `<button type="button" class="profile-trigger" data-profile-trigger data-person-id="${escapeAttr(person.personId)}">${namePill}</button>`;
       return `
-    <tr data-person-id="${escapeAttr(person.personId)}" data-section="${escapeAttr(person.sectionId ?? '')}">
+    <tr${nested ? ' class="lw-roster-row--companion"' : ''} data-person-id="${escapeAttr(person.personId)}" data-section="${escapeAttr(person.sectionId ?? '')}">
       <td class="czl-section-cell" title="${escapeAttr(sectionLabel ?? 'Brak sekcji')}">${person.sectionId ? escapeHtml(sectionAbbr(person.sectionId)) : '—'}</td>
       <td>${nameCell}</td>
       <td>${escapeHtml(categoryLabel ?? '—')}</td>
@@ -1021,7 +1029,34 @@ function renderAccountless(persons) {
       <td>${accountLabel}</td>
       <td>${accountlessActionsHtml(person)}</td>
     </tr>`;
-    }).join('');
+    };
+    if (accountlessNestingControl.checked && accountlessSortState.key === 'section') {
+      const groups = new Map();
+      const blocks = [];
+      for (const row of sorted) {
+        const ownerId = row.person.ownerPersonId;
+        if (!ownerId) {
+          blocks.push({ rows: [row] });
+          continue;
+        }
+        const ownerKey = String(ownerId).toLowerCase();
+        let group = groups.get(ownerKey);
+        if (!group) {
+          group = { ownerName: row.person.ownerName ?? ownerId, rows: [] };
+          groups.set(ownerKey, group);
+          blocks.push(group);
+        }
+        group.rows.push(row);
+      }
+      rowsHtml = blocks.flatMap((block) => block.ownerName
+        ? [
+          `<tr class="people-companion-owner"><td colspan="7">Opiekun: ${escapeHtml(block.ownerName)}</td></tr>`,
+          ...block.rows.map((row) => personRowHtml({ ...row, nested: true })),
+        ]
+        : block.rows.map(personRowHtml)).join('');
+    } else {
+      rowsHtml = sorted.map(personRowHtml).join('');
+    }
   }
   const mergeOptionsHtml =
     '<option value="">— wybierz osobę —</option>' +
