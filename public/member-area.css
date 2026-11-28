@@ -1724,26 +1724,12 @@ button.lw-skladka-icon:disabled {
   font-size: 0.85em;
 }
 
-.lw-roster-row--companion .lw-roster-name-cell {
-  padding-left: 1.35rem;
-}
-
-.lw-roster-row--companion .lw-roster-name-cell::before {
-  content: "↳";
-  display: inline-block;
-  margin-right: 0.45rem;
-  color: var(--gold);
-  font-size: 1rem;
-  font-weight: 700;
-  line-height: 1;
-  vertical-align: -0.04em;
-}
-
-/* The directory uses the same companion indentation cue as the trip roster. */
+.lw-roster-row--companion .lw-roster-name-cell,
 .lw-roster-row--companion .czl-companion-name-cell {
   padding-left: 1.35rem;
 }
 
+.lw-roster-row--companion .lw-roster-name-cell::before,
 .lw-roster-row--companion .czl-companion-name-cell::before {
   content: "↳";
   display: inline-block;

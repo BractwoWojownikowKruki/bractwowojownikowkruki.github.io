@@ -1042,13 +1042,13 @@ function renderAccountless(persons) {
         const ownerKey = String(ownerId).toLowerCase();
         let group = groups.get(ownerKey);
         if (!group) {
-          group = { ownerName: row.person.ownerName ?? ownerId, rows: [] };
+          group = { isOwnerGroup: true, ownerName: row.person.ownerName ?? ownerId, rows: [] };
           groups.set(ownerKey, group);
           blocks.push(group);
         }
         group.rows.push(row);
       }
-      rowsHtml = blocks.flatMap((block) => block.ownerName
+      rowsHtml = blocks.flatMap((block) => block.isOwnerGroup
         ? [
           `<tr class="people-companion-owner"><td colspan="7">Opiekun: ${escapeHtml(block.ownerName)}</td></tr>`,
           ...block.rows.map((row) => personRowHtml({ ...row, nested: true })),
