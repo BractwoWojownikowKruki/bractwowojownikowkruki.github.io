@@ -71,6 +71,8 @@ test('accountless and member weapon controls are hidden for non-combat categorie
     wireSummaryFilter: () => {},
     initSortableTable: () => ({}),
     LIST_PREFERENCE_KEYS: { adminSummaryFilter: 'adminSummaryFilter' },
+    readCompanionNestingPreference: () => null,
+    writeCompanionNestingPreference: () => {},
     createSummaryFilter: () => ({}),
     renderSummaryFilter: () => '',
     filterRowsBySummary: (r: unknown[]) => r,
