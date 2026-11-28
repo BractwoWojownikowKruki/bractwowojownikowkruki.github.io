@@ -1022,7 +1022,7 @@ function renderAccountless(persons) {
       return `
     <tr${nested ? ' class="lw-roster-row--companion"' : ''} data-person-id="${escapeAttr(person.personId)}" data-section="${escapeAttr(person.sectionId ?? '')}">
       <td class="czl-section-cell" title="${escapeAttr(sectionLabel ?? 'Brak sekcji')}">${person.sectionId ? escapeHtml(sectionAbbr(person.sectionId)) : '—'}</td>
-      <td>${nameCell}</td>
+      <td class="czl-companion-name-cell">${nameCell}</td>
       <td>${escapeHtml(categoryLabel ?? '—')}</td>
       <td>${weaponLabel ? escapeHtml(weaponLabel) : '—'}</td>
       <td>${person.ownerPersonId ? escapeHtml(person.ownerName ?? person.ownerPersonId) : '—'}</td>

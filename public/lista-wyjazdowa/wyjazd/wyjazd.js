@@ -1185,7 +1185,6 @@ function applyRosterFilter() {
 
 function applyRosterNestingPreference() {
   nestCompanions = document.getElementById('roster-filter-zagniezdz-os-tow').checked;
-  writeBooleanPreference(LIST_PREFERENCE_KEYS.wyjazdCompanionNesting, { nested: nestCompanions });
   writeCompanionNestingPreference(nestCompanions);
   renderRoster(cachedRoster, cachedSignups);
 }
