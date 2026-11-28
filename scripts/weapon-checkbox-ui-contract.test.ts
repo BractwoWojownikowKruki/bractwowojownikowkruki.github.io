@@ -261,6 +261,8 @@ test('accountless form validates the fields required by the person API', async (
     wireSummaryFilter: () => {},
     initSortableTable: () => ({}),
     LIST_PREFERENCE_KEYS: { adminSummaryFilter: 'adminSummaryFilter' },
+    readCompanionNestingPreference: () => null,
+    writeCompanionNestingPreference: () => {},
     createSummaryFilter: () => ({}),
     renderSummaryFilter: () => '',
     filterRowsBySummary: (r: unknown[]) => r,
