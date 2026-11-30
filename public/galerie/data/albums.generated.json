@@ -1602,11 +1602,11 @@
     "cover": "covers/3fd48786.jpg",
     "photoCount": 57,
     "thumbs": [
-      "thumbs/3fd48786-58f8b0d7.jpg",
       "thumbs/3fd48786-d0aa2977.jpg",
       "thumbs/3fd48786-bd3a223d.jpg",
       "thumbs/3fd48786-96d88cec.jpg",
       "thumbs/3fd48786-395a624e.jpg",
+      "thumbs/3fd48786-58f8b0d7.jpg",
       "thumbs/3fd48786-7afaa6d3.jpg",
       "thumbs/3fd48786-2da75194.jpg",
       "thumbs/3fd48786-949823c2.jpg",
@@ -1628,7 +1628,7 @@
       "thumbs/3fd48786-d981540a.jpg"
     ],
     "searchText": "2019.04.06 kruczy zbiorczy w bydgoszczy",
-    "lastSyncedAt": "2026-11-02T13:21:50.508Z",
+    "lastSyncedAt": "2026-11-30T17:03:17.554Z",
     "syncStatus": "ok",
     "coverSource": "https://lh3.googleusercontent.com/pw/AP1GczO9vk2bXyjJsSs2C_J_Z9ahCUZHI3tKXR3Q58QqtG0QP_PeBmksCoX1wh-PtrJvkfdDYkIPYqNYFnYNXVgH-VJJsimR8sRO5EPej0AK4kxvGN3LSkw=w600-h315-p-k"
   },
@@ -2083,7 +2083,6 @@
     "cover": "covers/71f9deac.jpg",
     "photoCount": 36,
     "thumbs": [
-      "thumbs/71f9deac-9be18c40.jpg",
       "thumbs/71f9deac-b3dc7b30.jpg",
       "thumbs/71f9deac-1295d85e.jpg",
       "thumbs/71f9deac-bbdb26e5.jpg",
@@ -2095,6 +2094,7 @@
       "thumbs/71f9deac-fc2ef1b3.jpg",
       "thumbs/71f9deac-ec6e5a40.jpg",
       "thumbs/71f9deac-5088d089.jpg",
+      "thumbs/71f9deac-9be18c40.jpg",
       "thumbs/71f9deac-a0882c86.jpg",
       "thumbs/71f9deac-09faaba4.jpg",
       "thumbs/71f9deac-86f1d002.jpg",
@@ -2109,7 +2109,7 @@
       "thumbs/71f9deac-f53405ed.jpg"
     ],
     "searchText": "2023-03-30-trening-bydgoszcz",
-    "lastSyncedAt": "2026-09-22T10:45:07.897Z",
+    "lastSyncedAt": "2026-11-30T17:03:29.327Z",
     "syncStatus": "ok",
     "coverSource": "https://lh3.googleusercontent.com/pw/AP1GczPxSTFGd885fiDlehTcRYywkFkgXyatiSNlauJXTKn3fuq_86Di-cvt7R5Q2QIEMzZOJ76ESAdDHZml7lWooD8ph5Uy3zhYYLGZGa-Z_qAjnx4MeN-6=w600-h315-p-k"
   },
