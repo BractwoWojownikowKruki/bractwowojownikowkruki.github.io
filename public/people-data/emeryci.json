@@ -259,8 +259,8 @@
   },
   {
    "avatar": {
-    "id": "1iqm8aEltYtTHfTLvlM04zzJsJxBx_rEA",
-    "url": "/people-photos/1iqm8aEltYtTHfTLvlM04zzJsJxBx_rEA-64-9314173ee0.jpg"
+    "id": "1XcHCyG9Il2kfXO1bSBFSORfljUtRDq-e",
+    "url": "/people-photos/1XcHCyG9Il2kfXO1bSBFSORfljUtRDq-e-64-56ae8e87bc.jpg"
    },
    "folderId": "1Ex-qYLwLwcTtpa9VORsQZtj_iAtlaxnm",
    "name": "Raku",
@@ -268,10 +268,15 @@
    "description": "Niby wszystko byłoby z nim fajnie, ale niestety – on jest leworęczny. Stara się nadrabiać zdolnościami muzycznymi i aktywnością na treningach.",
    "inMemoriam": false,
    "mainPhoto": {
-    "id": "1iqm8aEltYtTHfTLvlM04zzJsJxBx_rEA",
-    "url": "/people-photos/1iqm8aEltYtTHfTLvlM04zzJsJxBx_rEA-800-9314173ee0.jpg"
+    "id": "1XcHCyG9Il2kfXO1bSBFSORfljUtRDq-e",
+    "url": "/people-photos/1XcHCyG9Il2kfXO1bSBFSORfljUtRDq-e-800-56ae8e87bc.jpg"
    },
-   "photos": []
+   "photos": [
+    {
+     "id": "1iqm8aEltYtTHfTLvlM04zzJsJxBx_rEA",
+     "url": "/people-photos/1iqm8aEltYtTHfTLvlM04zzJsJxBx_rEA-300-9314173ee0.jpg"
+    }
+   ]
   },
   {
    "avatar": {
