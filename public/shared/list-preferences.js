@@ -78,3 +78,42 @@ function writeCompanionNestingPreference(nested) {
   writeBooleanPreference(LIST_PREFERENCE_KEYS.companionNesting, value);
   writeBooleanPreference(LIST_PREFERENCE_KEYS.wyjazdCompanionNesting, value);
 }
+
+// Restores the shared nesting choice, persists future changes, and lets each list redraw itself.
+function wireCompanionNestingControl(checkboxEl, onChange) {
+  const saved = readCompanionNestingPreference();
+  if (saved) checkboxEl.checked = saved.nested;
+  checkboxEl.addEventListener('change', () => {
+    const nested = checkboxEl.checked;
+    writeCompanionNestingPreference(nested);
+    onChange(nested);
+  });
+  return checkboxEl.checked;
+}
+
+// Places accountless companions after their visible owner while the list is grouped by section.
+function nestCompanionRows(sortedRows, { enabled, sortKey, sectionKey, visibleRows = sortedRows }) {
+  if (!enabled || sortKey !== sectionKey) return { rows: sortedRows, isNested: () => false };
+
+  const nestedIds = new Set();
+  const personKey = (personId) => String(personId ?? '').toLowerCase();
+  const visibleByPersonId = new Map(visibleRows.map((person) => [personKey(person.personId), person]));
+  const companionsByOwnerId = new Map();
+  for (const person of sortedRows) {
+    if (person.accountless !== true || !person.ownerPersonId) continue;
+    const ownerId = personKey(person.ownerPersonId);
+    const owner = visibleByPersonId.get(ownerId);
+    if (!owner || owner.accountless === true) continue;
+    const companions = companionsByOwnerId.get(ownerId) ?? [];
+    companions.push(person);
+    companionsByOwnerId.set(ownerId, companions);
+    nestedIds.add(personKey(person.personId));
+  }
+
+  return {
+    rows: sortedRows
+      .filter((person) => !nestedIds.has(personKey(person.personId)))
+      .flatMap((person) => [person, ...(companionsByOwnerId.get(personKey(person.personId)) ?? [])]),
+    isNested: (person) => nestedIds.has(personKey(person.personId)),
+  };
+}

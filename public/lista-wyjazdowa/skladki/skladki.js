@@ -308,45 +308,11 @@ const emeryciSortState = initSortableTable(document.getElementById('skladki-emer
 
 let cachedRoster = [];
 let cachedDuesByPersonId = new Map();
-let nestCompanions = false;
 const companionNestingControl = document.getElementById('skladki-filter-nest-companions');
-const savedCompanionNesting = readCompanionNestingPreference();
-if (savedCompanionNesting) {
-  nestCompanions = savedCompanionNesting.nested;
-  companionNestingControl.checked = nestCompanions;
-}
-
-function applyCompanionNestingPreference() {
-  nestCompanions = companionNestingControl.checked;
-  writeCompanionNestingPreference(nestCompanions);
+let nestCompanions = wireCompanionNestingControl(companionNestingControl, (nested) => {
+  nestCompanions = nested;
   renderCurrentView();
-}
-
-companionNestingControl.addEventListener('change', applyCompanionNestingPreference);
-
-function nestRosterRows(sortedRows, sortState) {
-  if (!nestCompanions || sortState.key !== 'section') return { rows: sortedRows, nestedIds: new Set() };
-  const personKey = (personId) => String(personId ?? '').toLowerCase();
-  const visibleByPersonId = new Map(sortedRows.map((member) => [personKey(member.personId), member]));
-  const companionsByOwnerId = new Map();
-  const nestedIds = new Set();
-  for (const member of sortedRows) {
-    if (member.accountless !== true || !member.ownerPersonId) continue;
-    const ownerId = personKey(member.ownerPersonId);
-    const owner = visibleByPersonId.get(ownerId);
-    if (!owner || owner.accountless === true) continue;
-    const companions = companionsByOwnerId.get(ownerId) ?? [];
-    companions.push(member);
-    companionsByOwnerId.set(ownerId, companions);
-    nestedIds.add(personKey(member.personId));
-  }
-  return {
-    rows: sortedRows
-      .filter((member) => !nestedIds.has(personKey(member.personId)))
-      .flatMap((member) => [member, ...(companionsByOwnerId.get(personKey(member.personId)) ?? [])]),
-    nestedIds,
-  };
-}
+});
 
 // The summary pills as filters (shared/summary-filter.js) - narrow both tables (main + Emeryci /
 // Nie dotyczy) in both modes. renderSummary needs the year's dues, so a pill click re-renders it
@@ -640,9 +606,13 @@ function renderTable(roster, duesByPersonId) {
       ${showHistory ? `<th scope="col" class="lw-narrow-col" title="Historia"><span class="lw-col-icon" aria-hidden="true">${HISTORY_ICON}</span><span class="lw-col-label">Historia</span></th>` : ''}
     </tr>
   `;
-  const nestedMainRoster = nestRosterRows(sorted, skladkiSortState);
+  const nestedMainRoster = nestCompanionRows(sorted, {
+    enabled: nestCompanions,
+    sortKey: skladkiSortState.key,
+    sectionKey: 'section',
+  });
   table.querySelector('tbody').innerHTML = sorted.length
-    ? nestedMainRoster.rows.map((member) => rowHtml(member, nestedMainRoster.nestedIds.has(String(member.personId ?? '').toLowerCase()))).join('')
+    ? nestedMainRoster.rows.map((member) => rowHtml(member, nestedMainRoster.isNested(member))).join('')
     : `<tr><td colspan="${showHistory ? 4 : 3}" class="czl-empty">Brak osób dla wybranych filtrów.</td></tr>`;
   skladkiSortState.refresh();
 
@@ -669,9 +639,13 @@ function renderTable(roster, duesByPersonId) {
       ${showHistory ? `<th scope="col" class="lw-narrow-col" title="Historia"><span class="lw-col-icon" aria-hidden="true">${HISTORY_ICON}</span><span class="lw-col-label">Historia</span></th>` : ''}
     </tr>
   `;
-  const nestedEmeryciRoster = nestRosterRows(emeryciSorted, emeryciSortState);
+  const nestedEmeryciRoster = nestCompanionRows(emeryciSorted, {
+    enabled: nestCompanions,
+    sortKey: emeryciSortState.key,
+    sectionKey: 'section',
+  });
   emeryciTable.querySelector('tbody').innerHTML = nestedEmeryciRoster.rows
-    .map((member) => rowHtml(member, nestedEmeryciRoster.nestedIds.has(String(member.personId ?? '').toLowerCase()))).join('');
+    .map((member) => rowHtml(member, nestedEmeryciRoster.isNested(member))).join('');
   emeryciSortState.refresh();
 
   document.getElementById('skladki-emeryci-heading').textContent = 'Emeryci';
@@ -756,10 +730,14 @@ function renderWpisoweList(roster) {
 
   const colCount = canManageSkladki ? 5 : 4;
   const sortedMainRoster = sortedBy(mainRoster, skladkiSortState);
-  const nestedMainRoster = nestRosterRows(sortedMainRoster, skladkiSortState);
+  const nestedMainRoster = nestCompanionRows(sortedMainRoster, {
+    enabled: nestCompanions,
+    sortKey: skladkiSortState.key,
+    sectionKey: 'section',
+  });
   const rows = mainRoster.length === 0
     ? `<tr><td colspan="${colCount}" class="czl-empty">${summaryFilterActive(skladkiFilter) || statusFilterActive ? 'Brak osób dla wybranych filtrów.' : 'Brak osób do wyświetlenia.'}</td></tr>`
-    : nestedMainRoster.rows.map((member) => rowHtml(member, nestedMainRoster.nestedIds.has(String(member.personId ?? '').toLowerCase()))).join('');
+    : nestedMainRoster.rows.map((member) => rowHtml(member, nestedMainRoster.isNested(member))).join('');
 
   const table = document.getElementById('skladki-table');
   table.querySelector('thead').innerHTML = theadHtml;
@@ -772,9 +750,13 @@ function renderWpisoweList(roster) {
   const notApplicableTable = document.getElementById('skladki-emeryci-table');
   notApplicableTable.querySelector('thead').innerHTML = theadHtml;
   const sortedNotApplicableRoster = sortedBy(notApplicableRoster, emeryciSortState);
-  const nestedNotApplicableRoster = nestRosterRows(sortedNotApplicableRoster, emeryciSortState);
+  const nestedNotApplicableRoster = nestCompanionRows(sortedNotApplicableRoster, {
+    enabled: nestCompanions,
+    sortKey: emeryciSortState.key,
+    sectionKey: 'section',
+  });
   notApplicableTable.querySelector('tbody').innerHTML = nestedNotApplicableRoster.rows
-    .map((member) => rowHtml(member, nestedNotApplicableRoster.nestedIds.has(String(member.personId ?? '').toLowerCase()))).join('');
+    .map((member) => rowHtml(member, nestedNotApplicableRoster.isNested(member))).join('');
   emeryciSortState.refresh();
   document.getElementById('skladki-emeryci').hidden = notApplicableRoster.length === 0;
 }

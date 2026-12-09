@@ -130,16 +130,9 @@ const sortState = initSortableTable(document.getElementById('czl-table'), {
   onChange: renderTable,
 });
 
-let nestCompanions = false;
 const companionNestingControl = document.getElementById('directory-filter-nest-companions');
-const savedCompanionNesting = readCompanionNestingPreference();
-if (savedCompanionNesting) {
-  nestCompanions = savedCompanionNesting.nested;
-  companionNestingControl.checked = nestCompanions;
-}
-companionNestingControl.addEventListener('change', () => {
-  nestCompanions = companionNestingControl.checked;
-  writeCompanionNestingPreference(nestCompanions);
+let nestCompanions = wireCompanionNestingControl(companionNestingControl, (nested) => {
+  nestCompanions = nested;
   renderTable();
 });
 
@@ -170,33 +163,20 @@ function renderTable() {
     return cmp;
   });
 
-  let ordered = sorted;
-  const nestedCompanionIds = new Set();
-  if (nestCompanions && sortState.key === 'sectionLabel') {
-    const personKey = (personId) => String(personId ?? '').toLowerCase();
-    const visibleByPersonId = new Map(filtered.map((person) => [personKey(person.personId), person]));
-    const companionsByOwnerId = new Map();
-    for (const person of sorted) {
-      if (person.accountless !== true || !person.ownerPersonId) continue;
-      const ownerId = personKey(person.ownerPersonId);
-      const owner = visibleByPersonId.get(ownerId);
-      if (!owner || owner.accountless === true) continue;
-      const companions = companionsByOwnerId.get(ownerId) ?? [];
-      companions.push(person);
-      companionsByOwnerId.set(ownerId, companions);
-      nestedCompanionIds.add(personKey(person.personId));
-    }
-    ordered = sorted
-      .filter((person) => !nestedCompanionIds.has(personKey(person.personId)))
-      .flatMap((person) => [person, ...(companionsByOwnerId.get(personKey(person.personId)) ?? [])]);
-  }
+  const nestedCompanions = nestCompanionRows(sorted, {
+    enabled: nestCompanions,
+    sortKey: sortState.key,
+    sectionKey: 'sectionLabel',
+    visibleRows: filtered,
+  });
+  const ordered = nestedCompanions.rows;
 
   const tbody = document.getElementById('czl-table-body');
   tbody.replaceChildren();
   for (const m of ordered) {
     const row = document.createElement('tr');
     row.dataset.section = m.sectionId ?? '';
-    if (nestedCompanionIds.has(String(m.personId ?? '').toLowerCase())) row.className = 'lw-roster-row--companion';
+    if (nestedCompanions.isNested(m)) row.className = 'lw-roster-row--companion';
     // Display name gets its own colored pill for Typ (KRKG-0057), rendered by shared/person-pill.js
     // so an accountless person also carries the "osoba bez konta" marker; the full name remains
     // available in the profile drawer instead of taking space in this compact directory table.
