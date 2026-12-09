@@ -8,6 +8,7 @@ const adminScript = readFileSync(new URL('../public/admin/zarzadzanie-ludzmi/zar
 const profileScript = readFileSync(new URL('../public/profil/profil.js', import.meta.url), 'utf8');
 const profilePanel = readFileSync(new URL('../public/shared/profile-panel.js', import.meta.url), 'utf8');
 const duesStatusSource = readFileSync(new URL('../public/shared/dues-status.js', import.meta.url), 'utf8');
+const listPreferencesSource = readFileSync(new URL('../public/shared/list-preferences.js', import.meta.url), 'utf8');
 
 function makeStubElement(id = '') {
   const listeners = new Map<string, Array<(e: any) => unknown>>();
@@ -70,19 +71,13 @@ test('accountless and member weapon controls are hidden for non-combat categorie
     MutationFeedback: { confirmed: async ({ execute }: { execute: () => Promise<unknown> }) => execute() },
     wireSummaryFilter: () => {},
     initSortableTable: () => ({}),
-    LIST_PREFERENCE_KEYS: { adminSummaryFilter: 'adminSummaryFilter' },
-    readCompanionNestingPreference: () => null,
-    writeCompanionNestingPreference: () => {},
-    wireCompanionNestingControl: (checkboxEl: { checked: boolean; addEventListener: (event: string, handler: () => void) => void }, onChange: (nested: boolean) => void) => {
-      checkboxEl.addEventListener('change', () => onChange(checkboxEl.checked));
-      return checkboxEl.checked;
-    },
     createSummaryFilter: () => ({}),
     renderSummaryFilter: () => '',
     filterRowsBySummary: (r: unknown[]) => r,
     duesStatusLabel: (s: string) => s,
     duesStatusBadgeHtml: (s: string) => s,
   });
+  vm.runInContext(listPreferencesSource, adminCtx);
   vm.runInContext(profilePanel, adminCtx);
   vm.runInContext(adminScript, adminCtx);
 
@@ -264,19 +259,13 @@ test('accountless form validates the fields required by the person API', async (
     MutationFeedback: { confirmed: async ({ execute }: { execute: () => Promise<unknown> }) => execute() },
     wireSummaryFilter: () => {},
     initSortableTable: () => ({}),
-    LIST_PREFERENCE_KEYS: { adminSummaryFilter: 'adminSummaryFilter' },
-    readCompanionNestingPreference: () => null,
-    writeCompanionNestingPreference: () => {},
-    wireCompanionNestingControl: (checkboxEl: { checked: boolean; addEventListener: (event: string, handler: () => void) => void }, onChange: (nested: boolean) => void) => {
-      checkboxEl.addEventListener('change', () => onChange(checkboxEl.checked));
-      return checkboxEl.checked;
-    },
     createSummaryFilter: () => ({}),
     renderSummaryFilter: () => '',
     filterRowsBySummary: (r: unknown[]) => r,
     duesStatusLabel: (s: string) => s,
     duesStatusBadgeHtml: (s: string) => s,
   });
+  vm.runInContext(listPreferencesSource, ctx);
   vm.runInContext(profilePanel, ctx);
   vm.runInContext(adminScript, ctx);
 

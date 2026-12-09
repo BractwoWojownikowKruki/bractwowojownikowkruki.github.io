@@ -8,6 +8,7 @@ const page = readFileSync(new URL('../public/admin/zarzadzanie-ludzmi/index.html
 const script = readFileSync(new URL('../public/admin/zarzadzanie-ludzmi/zarzadzanie-ludzmi.js', import.meta.url), 'utf8');
 const displayNameSource = readFileSync(new URL('../public/shared/display-name.js', import.meta.url), 'utf8');
 const companionAddSource = readFileSync(new URL('../public/shared/companion-add.js', import.meta.url), 'utf8');
+const listPreferencesSource = readFileSync(new URL('../public/shared/list-preferences.js', import.meta.url), 'utf8');
 
 test('member table keeps Sekcja first and places the profile trigger in Ksywa', () => {
   assert.match(page, /<tr>\s*\n\s*<th scope="col" class="czl-section-cell"/);
@@ -237,13 +238,6 @@ function createZarzadzanieHarness(options: ZarzadzanieHarnessOptions) {
     wireSummaryFilter: (_el: unknown, _filter: unknown, onChange: () => void) => {
       summaryFilterCallbacks.push(onChange);
     },
-    LIST_PREFERENCE_KEYS: { adminSummaryFilter: 'adminSummaryFilter' },
-    readCompanionNestingPreference: () => null,
-    writeCompanionNestingPreference: () => {},
-    wireCompanionNestingControl: (checkboxEl: { checked: boolean; addEventListener: (event: string, handler: () => void) => void }, onChange: (nested: boolean) => void) => {
-      checkboxEl.addEventListener('change', () => onChange(checkboxEl.checked));
-      return checkboxEl.checked;
-    },
     createSummaryFilter: () => ({}),
     renderSummaryFilter: () => '',
     summaryFilterColumns: () => '',
@@ -274,6 +268,7 @@ function createZarzadzanieHarness(options: ZarzadzanieHarnessOptions) {
     sortableTableStates.set(table.id, state);
     return state;
   };
+  vm.runInContext(listPreferencesSource, context);
   vm.runInContext(displayNameSource, context);
   vm.runInContext(companionAddSource, context);
   vm.runInContext(profilePanelSource, context);

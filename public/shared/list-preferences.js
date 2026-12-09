@@ -93,9 +93,9 @@ function wireCompanionNestingControl(checkboxEl, onChange) {
 
 // Places accountless companions after their visible owner while the list is grouped by section.
 function nestCompanionRows(sortedRows, { enabled, sortKey, sectionKey, visibleRows = sortedRows }) {
-  const nestedIds = new Set();
   if (!enabled || sortKey !== sectionKey) return { rows: sortedRows, isNested: () => false };
 
+  const nestedIds = new Set();
   const personKey = (personId) => String(personId ?? '').toLowerCase();
   const visibleByPersonId = new Map(visibleRows.map((person) => [personKey(person.personId), person]));
   const companionsByOwnerId = new Map();
