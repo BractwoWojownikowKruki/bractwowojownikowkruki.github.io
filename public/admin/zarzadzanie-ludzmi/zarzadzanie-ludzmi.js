@@ -949,10 +949,7 @@ const accountlessSortState = initSortableTable(document.getElementById('accountl
 });
 
 const accountlessNestingControl = document.getElementById('accountless-filter-nest-companions');
-const savedAccountlessNesting = readCompanionNestingPreference();
-if (savedAccountlessNesting) accountlessNestingControl.checked = savedAccountlessNesting.nested;
-accountlessNestingControl.addEventListener('change', () => {
-  writeCompanionNestingPreference(accountlessNestingControl.checked);
+wireCompanionNestingControl(accountlessNestingControl, () => {
   if (accountlessTableLoaded) renderAccountless(accountlessCache.persons);
 });
 

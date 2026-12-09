@@ -240,6 +240,10 @@ function createZarzadzanieHarness(options: ZarzadzanieHarnessOptions) {
     LIST_PREFERENCE_KEYS: { adminSummaryFilter: 'adminSummaryFilter' },
     readCompanionNestingPreference: () => null,
     writeCompanionNestingPreference: () => {},
+    wireCompanionNestingControl: (checkboxEl: { checked: boolean; addEventListener: (event: string, handler: () => void) => void }, onChange: (nested: boolean) => void) => {
+      checkboxEl.addEventListener('change', () => onChange(checkboxEl.checked));
+      return checkboxEl.checked;
+    },
     createSummaryFilter: () => ({}),
     renderSummaryFilter: () => '',
     summaryFilterColumns: () => '',

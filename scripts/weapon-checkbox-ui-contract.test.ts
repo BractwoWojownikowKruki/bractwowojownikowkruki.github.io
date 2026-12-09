@@ -73,6 +73,10 @@ test('accountless and member weapon controls are hidden for non-combat categorie
     LIST_PREFERENCE_KEYS: { adminSummaryFilter: 'adminSummaryFilter' },
     readCompanionNestingPreference: () => null,
     writeCompanionNestingPreference: () => {},
+    wireCompanionNestingControl: (checkboxEl: { checked: boolean; addEventListener: (event: string, handler: () => void) => void }, onChange: (nested: boolean) => void) => {
+      checkboxEl.addEventListener('change', () => onChange(checkboxEl.checked));
+      return checkboxEl.checked;
+    },
     createSummaryFilter: () => ({}),
     renderSummaryFilter: () => '',
     filterRowsBySummary: (r: unknown[]) => r,
@@ -263,6 +267,10 @@ test('accountless form validates the fields required by the person API', async (
     LIST_PREFERENCE_KEYS: { adminSummaryFilter: 'adminSummaryFilter' },
     readCompanionNestingPreference: () => null,
     writeCompanionNestingPreference: () => {},
+    wireCompanionNestingControl: (checkboxEl: { checked: boolean; addEventListener: (event: string, handler: () => void) => void }, onChange: (nested: boolean) => void) => {
+      checkboxEl.addEventListener('change', () => onChange(checkboxEl.checked));
+      return checkboxEl.checked;
+    },
     createSummaryFilter: () => ({}),
     renderSummaryFilter: () => '',
     filterRowsBySummary: (r: unknown[]) => r,

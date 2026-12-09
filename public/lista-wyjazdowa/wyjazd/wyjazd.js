@@ -915,26 +915,13 @@ function renderRoster(roster, signups) {
     return surnameComparison || compareValues(displayName(a), displayName(b), 'asc');
   });
 
-  let ordered = sorted;
-  const nestedCompanionIds = new Set();
-  if (nestCompanions && rosterSortState.key === 'section') {
-    const personKey = (personId) => String(personId ?? '').toLowerCase();
-    const visibleByPersonId = new Map(visible.map((member) => [personKey(member.personId), member]));
-    const companionsByOwnerId = new Map();
-    for (const member of sorted) {
-      if (member.accountless !== true || !member.ownerPersonId) continue;
-      const ownerId = personKey(member.ownerPersonId);
-      const owner = visibleByPersonId.get(ownerId);
-      if (!owner || owner.accountless === true) continue;
-      const companions = companionsByOwnerId.get(ownerId) ?? [];
-      companions.push(member);
-      companionsByOwnerId.set(ownerId, companions);
-      nestedCompanionIds.add(member.personId);
-    }
-    ordered = sorted
-      .filter((member) => !nestedCompanionIds.has(member.personId))
-      .flatMap((member) => [member, ...(companionsByOwnerId.get(personKey(member.personId)) ?? [])]);
-  }
+  const nestedCompanions = nestCompanionRows(sorted, {
+    enabled: nestCompanions,
+    sortKey: rosterSortState.key,
+    sectionKey: 'section',
+    visibleRows: visible,
+  });
+  const ordered = nestedCompanions.rows;
 
   tbody.innerHTML = ordered
     .map((member) => {
@@ -981,7 +968,7 @@ function renderRoster(roster, signups) {
         ? window.CompanionAdd.buttonHtml({ ownerPersonId: personIdAttr, expanded: member.personId === openAddPanelOwnerPersonId })
         : '';
       return `
-    <tr${nestedCompanionIds.has(member.personId) ? ' class="lw-roster-row--companion"' : ''} data-person-id="${personIdAttr}" data-section="${escapeAttr(member.sectionId ?? '')}">
+    <tr${nestedCompanions.isNested(member) ? ' class="lw-roster-row--companion"' : ''} data-person-id="${personIdAttr}" data-section="${escapeAttr(member.sectionId ?? '')}">
       <td class="czl-section-cell" title="${escapeAttr(sectionSortLabel(member) || 'Brak sekcji')}">${member.sectionId ? escapeHtml(sectionAbbr(member.sectionId)) : EMPTY}</td>
       <td class="lw-roster-name-cell">
         ${nameCellHtml}
@@ -1183,11 +1170,10 @@ function applyRosterFilter() {
   renderRoster(cachedRoster, cachedSignups);
 }
 
-function applyRosterNestingPreference() {
-  nestCompanions = document.getElementById('roster-filter-zagniezdz-os-tow').checked;
-  writeCompanionNestingPreference(nestCompanions);
+nestCompanions = wireCompanionNestingControl(document.getElementById('roster-filter-zagniezdz-os-tow'), (nested) => {
+  nestCompanions = nested;
   renderRoster(cachedRoster, cachedSignups);
-}
+});
 
 // Restore the saved roster view into the checkboxes and the state variables. The roster itself is
 // rendered later, when the trip data loads, so nothing is rendered here. Unsaved or invalid storage
@@ -1198,12 +1184,6 @@ if (savedRosterFilter) {
   document.getElementById('roster-filter-zgloszeni').checked = savedRosterFilter.zgloszeni;
   showNotSignedUp = savedRosterFilter.niezgloszeni;
   showSignedUpAndMe = savedRosterFilter.zgloszeni;
-}
-
-const savedRosterNesting = readCompanionNestingPreference();
-if (savedRosterNesting) {
-  nestCompanions = savedRosterNesting.nested;
-  document.getElementById('roster-filter-zagniezdz-os-tow').checked = nestCompanions;
 }
 
 // Same two checkboxes for the equipment table: Zgłoszone (going) and Niezgłoszone (not going).
@@ -1221,7 +1201,6 @@ for (const id of ['roster-filter-niezgloszeni', 'roster-filter-zgloszeni']) {
   document.getElementById(id).addEventListener('change', applyRosterFilter);
 }
 
-document.getElementById('roster-filter-zagniezdz-os-tow').addEventListener('change', applyRosterNestingPreference);
 
 document.getElementById('roster-content').addEventListener('click', (e) => {
   // Tapping a row highlights it gold (KRKG-0052) - touch devices have no hover state, so this is
