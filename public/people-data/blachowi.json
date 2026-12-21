@@ -596,6 +596,27 @@
      "url": "/people-photos/19jU1ACQnvMJrnTOIaL7d9PC_IvfZSl0C-300-0a8870f2dc.jpg"
     }
    ]
+  },
+  {
+   "avatar": {
+    "id": "1fko6Y3UF7Xri5zCtwUxzHHuYFSgUdF3y",
+    "url": "/people-photos/1fko6Y3UF7Xri5zCtwUxzHHuYFSgUdF3y-64-8add1f3762.jpg"
+   },
+   "folderId": "1Cr5EhmrairEAfamfMkQtLhmNBF-y3fZZ",
+   "name": "Żeton",
+   "order": 30,
+   "description": "",
+   "inMemoriam": false,
+   "mainPhoto": {
+    "id": "1fko6Y3UF7Xri5zCtwUxzHHuYFSgUdF3y",
+    "url": "/people-photos/1fko6Y3UF7Xri5zCtwUxzHHuYFSgUdF3y-800-8add1f3762.jpg"
+   },
+   "photos": [
+    {
+     "id": "1ghso04aOLgfGlNqrqfFMJLFhdM6gb5Oa",
+     "url": "/people-photos/1ghso04aOLgfGlNqrqfFMJLFhdM6gb5Oa-300-d6cfaa1767.jpg"
+    }
+   ]
   }
  ]
 }
