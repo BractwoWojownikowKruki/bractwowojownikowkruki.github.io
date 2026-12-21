@@ -66,6 +66,11 @@ function createHarness(items: Array<Record<string, unknown>>, eventOverrides: Re
     window: {
       location: { search: '?eventId=e1' },
       confirm: () => true,
+      LwCalendar: {
+        mountDropdowns: () => ({ refresh() {} }),
+        timePillHtml: () => '',
+        dateRangeText: (event: { startDate: string }) => event.startDate.split('-').reverse().join('.'),
+      },
       MutationFeedback: {
         confirmed: async ({ execute, apply }: { execute: () => Promise<unknown>; apply: (result: unknown) => void }) => apply(await execute()),
       },

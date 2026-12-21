@@ -28,13 +28,17 @@
   const MAP_URL_ERROR = 'Pinezka Google Maps musi być adresem URL (https://…).';
   const DISCORD_URL_ERROR = 'Wątek na Discordzie musi być adresem URL (https://…).';
 
+  const END_DATE_ERROR = 'Data zakończenia nie może być wcześniejsza niż data rozpoczęcia.';
+
   /**
-   * First validation problem in the form's optional link fields, or null. Empty is fine (the link is
-   * optional, and clears it); a non-empty value that is not a URL rejects the whole save.
+   * First validation problem in the form's end date and optional link fields, or null. Empty is fine
+   * (those fields are optional, and clearing one removes it); an end date before the start date or a
+   * non-empty link that is not a URL rejects the whole save.
    *
-   * @param {{mapUrl?: string, discordUrl?: string}} formValues
+   * @param {{startDate?: string, endDate?: string, mapUrl?: string, discordUrl?: string}} formValues
    */
   function validateForm(formValues) {
+    if (formValues.endDate && formValues.startDate && formValues.endDate < formValues.startDate) return END_DATE_ERROR;
     const mapUrl = (formValues.mapUrl ?? '').trim();
     if (mapUrl && !isHttpUrl(mapUrl)) return MAP_URL_ERROR;
     const discordUrl = (formValues.discordUrl ?? '').trim();
@@ -93,6 +97,10 @@
         <input type="date" id="${idPrefix}-date" value="${escapeHtml(event.startDate)}">
       </div>
       <div class="field">
+        <label for="${idPrefix}-end-date">Data zakończenia (opcjonalnie)</label>
+        <input type="date" id="${idPrefix}-end-date" value="${escapeHtml(event.endDate ?? '')}">
+      </div>
+      <div class="field">
         <label for="${idPrefix}-time">Godzina rozpoczęcia (np. w przypadku treningu)</label>
         <input type="time" id="${idPrefix}-time" value="${escapeHtml(event.startTime ?? '')}">
       </div>
@@ -132,6 +140,7 @@
     return {
       name: document.getElementById(`${idPrefix}-name`).value,
       startDate: document.getElementById(`${idPrefix}-date`).value,
+      endDate: document.getElementById(`${idPrefix}-end-date`).value,
       startTime: document.getElementById(`${idPrefix}-time`).value,
       description: document.getElementById(`${idPrefix}-description`).value,
       mapUrl: document.getElementById(`${idPrefix}-map-url`).value,
@@ -174,6 +183,8 @@
     const name = formValues.name.trim();
     if (name && name !== event.name) body.name = name;
     if (formValues.startDate && formValues.startDate !== event.startDate) body.startDate = formValues.startDate;
+    const endDate = formValues.endDate || null;
+    if (endDate !== (event.endDate ?? null)) body.endDate = endDate;
     const startTime = formValues.startTime || null;
     if (startTime !== (event.startTime ?? null)) body.startTime = startTime;
     const description = formValues.description.trim();

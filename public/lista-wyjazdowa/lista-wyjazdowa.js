@@ -123,7 +123,7 @@ function formatDate(isoDate) {
 function visibleEvents() {
   if (showAll) return [...cachedEvents].sort((a, b) => a.startDate.localeCompare(b.startDate));
   return cachedEvents
-    .filter((e) => e.status === 'active' && e.startDate >= todayIsoDate())
+    .filter((e) => e.status === 'active' && (e.endDate ?? e.startDate) >= todayIsoDate())
     .sort((a, b) => a.startDate.localeCompare(b.startDate));
 }
 
@@ -335,6 +335,7 @@ async function saveEventEdit(eventId, idPrefix, control) {
     renderEvents();
     return;
   }
+  if (body.name && !await window.EventNameDate.confirmName(body.name)) return;
   try {
     await window.MutationFeedback.confirmed({
       control,
@@ -668,12 +669,13 @@ document.getElementById('add-event-form').addEventListener('submit', async (even
   // a wait overlay until the request has finished, either way.
   if (addEventSubmitting) return;
   errorEl.hidden = true;
-  const invalid = window.EventEditForm.validateForm({ mapUrl: form.mapUrl.value, discordUrl: form.discordUrl.value });
+  const invalid = window.EventEditForm.validateForm({ startDate: form.startDate.value, endDate: form.endDate.value, mapUrl: form.mapUrl.value, discordUrl: form.discordUrl.value });
   if (invalid) {
     errorEl.textContent = invalid;
     errorEl.hidden = false;
     return;
   }
+  if (!await window.EventNameDate.confirmName(form.name.value)) return;
   addEventSubmitting = true;
   submitBtn.disabled = true;
   const hideBusy = window.MutationFeedback.showBusy('Proszę czekać, tworzenie wyjazdu…');
@@ -686,7 +688,7 @@ document.getElementById('add-event-form').addEventListener('submit', async (even
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: form.name.value, startDate: form.startDate.value, startTime: form.startTime.value || null, description: form.description.value.trim() || undefined, mapUrl: form.mapUrl.value.trim() || undefined, discordUrl: form.discordUrl.value.trim() || undefined, noCampEquipment: form.noCampEquipment.checked }),
+        body: JSON.stringify({ name: form.name.value, startDate: form.startDate.value, endDate: form.endDate.value || null, startTime: form.startTime.value || null, description: form.description.value.trim() || undefined, mapUrl: form.mapUrl.value.trim() || undefined, discordUrl: form.discordUrl.value.trim() || undefined, noCampEquipment: form.noCampEquipment.checked }),
       },
       showReauth,
       hideReauth,

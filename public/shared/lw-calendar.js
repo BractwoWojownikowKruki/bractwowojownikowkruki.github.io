@@ -2,8 +2,8 @@
 // trip, and the month grid (trips marked on their day) shown under it. Pure functions only - the
 // page owns the DOM and the open/month state, same split as shared/lw-nav.js.
 //
-// Trips only carry a bare startDate ("YYYY-MM-DD", no time, no end), so every trip is a one-day
-// all-day calendar entry. All date maths stays on plain strings / Date.UTC, never a local Date, so
+// Trips carry a bare startDate and an optional endDate ("YYYY-MM-DD", no time), so every trip is an
+// all-day calendar entry spanning one or more days. All date maths stays on plain strings / Date.UTC, never a local Date, so
 // a timezone or DST change can never shift a trip onto a neighbouring day.
 (function () {
   const MONTH_NAMES = [
@@ -40,6 +40,24 @@
     return isoDate.replace(/-/g, '');
   }
 
+  // The trip's last day: endDate when it is later than startDate, otherwise startDate.
+  function lastDay(event) {
+    return event.endDate && event.endDate > event.startDate ? event.endDate : event.startDate;
+  }
+
+  // "01.05.2025" for one day; a short range such as "1-3.05.2025", "30.04-2.05.2025" or
+  // "30.12.2025-2.01.2026" otherwise.
+  function dateRangeText(event) {
+    const [y1, m1, d1] = event.startDate.split('-');
+    const end = lastDay(event);
+    if (end === event.startDate) return `${d1}.${m1}.${y1}`;
+    const [y2, m2, d2] = end.split('-');
+    let from = `${Number(d1)}`;
+    if (y1 !== y2) from += `.${m1}.${y1}`;
+    else if (m1 !== m2) from += `.${m1}`;
+    return `${from}-${Number(d2)}.${m2}.${y2}`;
+  }
+
   function eventLink(event) {
     // A payment deadline (Składki page) is a marker on the grid, not a trip: it has no page.
     if (event.deadline) return '';
@@ -52,7 +70,7 @@
     const params = new URLSearchParams({
       action: 'TEMPLATE',
       text: event.name,
-      dates: `${compact(event.startDate)}/${compact(addDays(event.startDate, 1))}`,
+      dates: `${compact(event.startDate)}/${compact(addDays(lastDay(event), 1))}`,
     });
     const details = [event.description, event.startTime ? `Godzina rozpoczęcia: ${event.startTime}` : null, eventLink(event)].filter(Boolean).join('\n\n');
     if (details) params.set('details', details);
@@ -84,7 +102,7 @@
       `UID:${event.id}@kruki.org`,
       `DTSTAMP:${stamp}`,
       `DTSTART;VALUE=DATE:${compact(event.startDate)}`,
-      `DTEND;VALUE=DATE:${compact(addDays(event.startDate, 1))}`,
+      `DTEND;VALUE=DATE:${compact(addDays(lastDay(event), 1))}`,
       `SUMMARY:${icsText(event.name)}`,
     ];
     if (details) lines.push(`DESCRIPTION:${icsText(details)}`);
@@ -107,12 +125,7 @@
    * @returns {Array<Array<{iso: string, day: number, inMonth: boolean, events: object[]}>>} weeks
    */
   function monthGrid(year, month, events) {
-    const byDate = new Map();
-    for (const e of events) {
-      if (e.status === 'cancelled') continue;
-      if (!byDate.has(e.startDate)) byDate.set(e.startDate, []);
-      byDate.get(e.startDate).push(e);
-    }
+    const booked = events.filter((e) => e.status !== 'cancelled');
     const firstWeekday = (new Date(Date.UTC(year, month - 1, 1)).getUTCDay() + 6) % 7; // Mon=0
     const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
     const weekCount = Math.ceil((firstWeekday + daysInMonth) / 7);
@@ -126,7 +139,7 @@
           iso,
           day: Number(iso.slice(8)),
           inMonth: dayOffset >= 1 && dayOffset <= daysInMonth,
-          events: byDate.get(iso) ?? [],
+          events: booked.filter((e) => e.startDate <= iso && iso <= lastDay(e)),
         });
       }
       weeks.push(week);
@@ -278,8 +291,7 @@
   // then the button's tooltip and accessible name.
   function datePillHtml(event, key, popoverSide, options = {}) {
     const icon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>';
-    const [y, m, d] = event.startDate.split('-');
-    const text = options.iconOnly ? '' : `${d}.${m}.${y}`;
+    const text = options.iconOnly ? '' : dateRangeText(event);
     const title = escapeHtml(options.label ?? 'Pokaż w kalendarzu');
     const classes = `lw-date-pill lw-date-pill--quiet${options.iconOnly ? ' lw-date-pill--icon' : ''}`;
     return `<span class="lw-date-wrap lw-date-wrap--quiet" data-lw-cal-key="${escapeHtml(key)}" data-lw-cal-event="${escapeHtml(event.id)}">
@@ -300,6 +312,7 @@
     mountDropdowns,
     datePillHtml,
     timePillHtml,
+    dateRangeText,
     googleUrl,
     icsContent,
     icsFilename,

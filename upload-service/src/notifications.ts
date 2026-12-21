@@ -266,13 +266,19 @@ function eventFriendlyPath(event: Pick<EventWithId, 'name' | 'startDate'>): stri
   return `/lista-wyjazdowa/wyjazd/?do=${eventFriendlySlug(event)}`;
 }
 
+/** The event's end date when it lasts more than one day, otherwise null. */
+function laterEndDate(event: Pick<EventWithId, 'startDate' | 'endDate'>): string | null {
+  return event.endDate && event.endDate > event.startDate ? event.endDate : null;
+}
+
 /** Builds a member-facing e-mail with the details submitted for a new Lista Wyjazdowa event. */
 export function eventAddedMessage(
   to: string,
-  event: Pick<EventWithId, 'name' | 'startDate' | 'startTime' | 'description' | 'discordUrl' | 'mapUrl' | 'noCampEquipment'>,
+  event: Pick<EventWithId, 'name' | 'startDate' | 'endDate' | 'startTime' | 'description' | 'discordUrl' | 'mapUrl' | 'noCampEquipment'>,
   siteUrl: string,
 ): MailMessage {
   const eventUrl = `${siteUrl}${eventFriendlyPath(event)}`;
+  const endDate = laterEndDate(event);
   const optionalDetails = [
     event.discordUrl ? `Temat na Discordzie: ${event.discordUrl}` : null,
     event.description ? `Dodatkowe informacje:\n${event.description}` : null,
@@ -284,7 +290,7 @@ export function eventAddedMessage(
     subject: `Nowy wyjazd: ${event.name}`,
     text:
       `Dodano nowy wyjazd do Listy Wyjazdowej:\n\n` +
-      `${event.name}\nData rozpoczęcia: ${event.startDate}${event.startTime ? ` · godz. ${event.startTime}` : ''}\n\n` +
+      `${event.name}\nData rozpoczęcia: ${event.startDate}${event.startTime ? ` · godz. ${event.startTime}` : ''}\n${endDate ? `Data zakończenia: ${endDate}\n` : ''}\n` +
       (optionalDetails.length > 0 ? `${optionalDetails.join('\n\n')}\n\n` : '') +
       `Szczegóły wyjazdu: ${eventUrl}` +
       SIGNATURE,
@@ -292,10 +298,11 @@ export function eventAddedMessage(
 }
 
 /** Builds a push notification for a newly created Lista Wyjazdowa event. */
-export function eventAddedPush(event: Pick<EventWithId, 'name' | 'startDate' | 'startTime'>): PushMessage {
+export function eventAddedPush(event: Pick<EventWithId, 'name' | 'startDate' | 'endDate' | 'startTime'>): PushMessage {
+  const endDate = laterEndDate(event);
   return {
     title: 'Nowy wyjazd',
-    body: `${event.name} · ${event.startDate}${event.startTime ? ` · godz. ${event.startTime}` : ''}`,
+    body: `${event.name} · ${event.startDate}${endDate ? ` – ${endDate}` : ''}${event.startTime ? ` · godz. ${event.startTime}` : ''}`,
     url: eventFriendlyPath(event),
   };
 }

@@ -9,6 +9,7 @@ const displayNameSource = readFileSync(new URL('../public/shared/display-name.js
 const companionAddSource = readFileSync(new URL('../public/shared/companion-add.js', import.meta.url), 'utf8');
 const eventEditFormSource = readFileSync(new URL('../public/shared/event-edit-form.js', import.meta.url), 'utf8');
 const lwFriendlyUrlSource = readFileSync(new URL('../public/shared/lw-friendly-url.js', import.meta.url), 'utf8');
+const eventNameDateSource = readFileSync(new URL('../public/shared/event-name-date.js', import.meta.url), 'utf8');
 const lwCalendarSource = readFileSync(new URL('../public/shared/lw-calendar.js', import.meta.url), 'utf8');
 const lwNavSource = readFileSync(new URL('../public/shared/lw-nav.js', import.meta.url), 'utf8');
 const eventLinkActionsSource = readFileSync(new URL('../public/shared/event-link-actions.js', import.meta.url), 'utf8');
@@ -59,12 +60,13 @@ class Element {
 class FormElement extends Element {
   name = { value: '' };
   startDate = { value: '' };
+  endDate = { value: '' };
   startTime = { value: '' };
   description = { value: '' };
   mapUrl = { value: '' };
   discordUrl = { value: '' };
   noCampEquipment = { checked: false };
-  reset() { this.name.value = ''; this.startDate.value = ''; this.startTime.value = ''; this.description.value = ''; }
+  reset() { this.name.value = ''; this.startDate.value = ''; this.endDate.value = ''; this.startTime.value = ''; this.description.value = ''; }
   readonly submitButton = new Element('submit-btn');
   querySelector(selector: string) { return selector === 'button[type="submit"]' ? this.submitButton : null; }
 }
@@ -168,6 +170,7 @@ function createHarness(options: HarnessOptions = {}) {
   vm.runInNewContext(displayNameSource, context, { filename: 'display-name.js' });
   vm.runInNewContext(companionAddSource, context, { filename: 'companion-add.js' });
   vm.runInNewContext(eventEditFormSource, context, { filename: 'event-edit-form.js' });
+  vm.runInNewContext(eventNameDateSource, context, { filename: 'event-name-date.js' });
   vm.runInNewContext(lwFriendlyUrlSource, context, { filename: 'lw-friendly-url.js' });
   vm.runInNewContext(lwCalendarSource, context, { filename: 'lw-calendar.js' });
   vm.runInNewContext(lwNavSource, context, { filename: 'lw-nav.js' });
@@ -175,6 +178,7 @@ function createHarness(options: HarnessOptions = {}) {
   vm.runInNewContext(source, context, { filename: 'lista-wyjazdowa.js' });
 
   return {
+    window: context.window as any,
     elements,
     apiCalls,
     async signIn() { await signIn?.({ email: 'viewer@example.com' }); },
@@ -664,7 +668,7 @@ test('the add-event form labels its optional time and submits the chosen startTi
   await form.dispatch('submit');
   const post = harness.apiCalls.find((call) => call.options.method === 'POST');
   assert.deepEqual(JSON.parse(String(post?.options.body)), {
-    name: 'Trening', startDate: '2027-09-01', startTime: '09:30', noCampEquipment: false,
+    name: 'Trening', startDate: '2027-09-01', endDate: null, startTime: '09:30', noCampEquipment: false,
   });
 });
 
@@ -756,4 +760,30 @@ test('declining the delete confirmation sends no request', async () => {
   (staff.window as { confirm: () => boolean }).confirm = () => false;
   await list.clickWith({ closest: (sel: string) => sel === '.lw-event-edit-delete' ? { dataset: { idPrefix: 'p' }, disabled: false } : null, dataset: {} });
   assert.equal(staff.apiCalls.filter((call) => call.options.method === 'DELETE').length, 0);
+});
+
+test('a name containing a date warns first and nothing is created when the user goes back', async () => {
+  const harness = createHarness();
+  await harness.signIn();
+  harness.setMutationResult(CREATED_EVENT);
+  const asked: string[] = [];
+  harness.window.EventNameDate = { confirmName: async (name: string) => { asked.push(name); return false; } };
+  const form = harness.elements.get('add-event-form') as unknown as FormElement;
+  form.name.value = 'Zlot 3.05';
+  form.startDate.value = '2027-05-03';
+  await form.dispatch('submit');
+  assert.deepEqual(asked, ['Zlot 3.05']);
+  assert.equal(harness.apiCalls.filter((call) => call.options.method === 'POST').length, 0);
+});
+
+test('a name containing a date is still saved when the user chooses to keep it', async () => {
+  const harness = createHarness();
+  await harness.signIn();
+  harness.setMutationResult(CREATED_EVENT);
+  harness.window.EventNameDate = { confirmName: async () => true };
+  const form = harness.elements.get('add-event-form') as unknown as FormElement;
+  form.name.value = 'Zlot 3.05';
+  form.startDate.value = '2027-05-03';
+  await form.dispatch('submit');
+  assert.equal(harness.apiCalls.filter((call) => call.options.method === 'POST').length, 1);
 });

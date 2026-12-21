@@ -137,11 +137,11 @@ function daysUntilLabel(days) {
   return days > 0 ? `za ${days} dni` : `${-days} dni temu`;
 }
 
-// The date pill beside the title (calendar icon + DD.MM.YYYY) and the small status line that is
+// The date pill beside the title (calendar icon + DD.MM.YYYY, or a short range for a multi-day trip) and the small status line that is
 // left under the title once the date has moved out of it.
 function renderEventDateAndStatus(event) {
   const pill = document.getElementById('event-date-pill');
-  pill.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>${escapeHtml(formatDate(event.startDate))}`;
+  pill.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>${escapeHtml(window.LwCalendar.dateRangeText(event))}`;
   const timePill = document.getElementById('event-time-pill');
   timePill.hidden = !(typeof event.startTime === 'string' && event.startTime);
   timePill.innerHTML = timePill.hidden ? '' : window.LwCalendar.timePillHtml(event);
@@ -1451,6 +1451,7 @@ async function saveEventDetails(control) {
       renderEventEditPanel();
       return;
     }
+    if (body.name && !await window.EventNameDate.confirmName(body.name)) return;
     await confirmedEventMutation(control, () => apiFetch(
       `/lista-wyjazdowa/events?eventId=${encodeURIComponent(eventId)}`,
       { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },

@@ -7246,6 +7246,58 @@ test('POST /lista-wyjazdowa/events stores an optional startTime and rejects an i
   });
 });
 
+test('POST /lista-wyjazdowa/events stores an optional endDate without putting it in the slug', async () => {
+  const deps = makeDeps({ firestore: makeListaWyjazdowaFirestore() });
+  await withServer(deps, async baseUrl => {
+    const created = await postListaWyjazdowa(baseUrl, '/lista-wyjazdowa/events', { name: 'Zlot', startDate: '2027-05-01', endDate: '2027-05-03' });
+    assert.equal(created.status, 200);
+    assert.equal((await created.json()).event.endDate, '2027-05-03');
+    const sameSlug = await postListaWyjazdowa(baseUrl, '/lista-wyjazdowa/events', { name: 'Zlot', startDate: '2027-05-01', endDate: '2027-05-09' });
+    assert.equal(sameSlug.status, 409);
+    const single = await postListaWyjazdowa(baseUrl, '/lista-wyjazdowa/events', { name: 'Trening', startDate: '2027-05-01' });
+    assert.equal((await single.json()).event.endDate, null);
+  });
+});
+
+test('POST /lista-wyjazdowa/events rejects a malformed or too early endDate', async () => {
+  const deps = makeDeps({ firestore: makeListaWyjazdowaFirestore() });
+  await withServer(deps, async baseUrl => {
+    for (const endDate of ['03-05-2027', '2027-04-30']) {
+      const res = await postListaWyjazdowa(baseUrl, '/lista-wyjazdowa/events', { name: 'Zlot', startDate: '2027-05-01', endDate });
+      assert.equal(res.status, 400, endDate);
+    }
+  });
+});
+
+test('POST /lista-wyjazdowa/events rejects dates that do not exist and accepts a leap day', async () => {
+  const deps = makeDeps({ firestore: makeListaWyjazdowaFirestore() });
+  await withServer(deps, async baseUrl => {
+    for (const fields of [{ startDate: '2027-02-29' }, { startDate: '2027-05-01', endDate: '2027-99-99' }, { startDate: '2027-02-01', endDate: '2027-02-31' }]) {
+      const res = await postListaWyjazdowa(baseUrl, '/lista-wyjazdowa/events', { name: 'Zlot', ...fields });
+      assert.equal(res.status, 400, JSON.stringify(fields));
+    }
+    const leap = await postListaWyjazdowa(baseUrl, '/lista-wyjazdowa/events', { name: 'Zlot', startDate: '2028-02-28', endDate: '2028-02-29' });
+    assert.equal(leap.status, 200);
+  });
+});
+
+test('PUT /lista-wyjazdowa/events updates and clears endDate and keeps it after the start date', async () => {
+  const deps = makeDeps({ firestore: makeListaWyjazdowaFirestore() });
+  await withServer(deps, async baseUrl => {
+    const created = await (await postListaWyjazdowa(baseUrl, '/lista-wyjazdowa/events', { name: 'Zlot', startDate: '2027-05-01' })).json();
+    const path = `/lista-wyjazdowa/events?eventId=${created.event.id}`;
+    const updated = await putListaWyjazdowa(baseUrl, path, { endDate: '2027-05-03' });
+    assert.equal(updated.status, 200);
+    assert.equal((await updated.json()).event.endDate, '2027-05-03');
+    assert.equal((await putListaWyjazdowa(baseUrl, path, { endDate: '2027-04-30' })).status, 400);
+    assert.equal((await putListaWyjazdowa(baseUrl, path, { startDate: '2027-05-04' })).status, 400);
+    const moved = await putListaWyjazdowa(baseUrl, path, { startDate: '2027-05-04', endDate: '2027-05-06' });
+    assert.equal(moved.status, 200);
+    const cleared = await putListaWyjazdowa(baseUrl, path, { endDate: null });
+    assert.equal((await cleared.json()).event.endDate, null);
+  });
+});
+
 test('POST /lista-wyjazdowa/events notifies active members through their enabled channels and devices only', async () => {
   const firestore = makeListaWyjazdowaFirestore();
   firestore.seed('members', 'both@example.com', seedMemberDoc({ email: 'both@example.com', status: 'active' }));
