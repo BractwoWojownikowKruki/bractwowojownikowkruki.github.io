@@ -17,6 +17,7 @@ type FirestoreSlugContext = Pick<FirestoreLikeClient, 'getDoc' | 'setDoc' | 'del
 export interface EventDoc {
   name: string;
   startDate: string; // YYYY-MM-DD
+  endDate?: string | null; // YYYY-MM-DD, last day of a multi-day trip (absent = one day); not part of the slug
   startTime?: string | null; // HH:mm local wall-clock time; legacy events may omit it
   status: 'active' | 'cancelled';
   createdBy: string;
@@ -37,6 +38,7 @@ export interface EventWithId extends EventDoc {
 export interface EventWritableFields {
   name?: string;
   startDate?: string;
+  endDate?: string | null;
   startTime?: string | null;
   status?: 'active' | 'cancelled';
   description?: string | null;
@@ -61,13 +63,14 @@ export async function getEvent(client: FirestoreLikeClient, eventId: string): Pr
 
 export async function createEvent(
   client: FirestoreWriteContext,
-  fields: { name: string; startDate: string; startTime?: string | null; description?: string | null; noCampEquipment?: boolean; mapUrl?: string | null; discordUrl?: string | null },
+  fields: { name: string; startDate: string; endDate?: string | null; startTime?: string | null; description?: string | null; noCampEquipment?: boolean; mapUrl?: string | null; discordUrl?: string | null },
   createdBy: string,
   id: string = randomUUID(),
 ): Promise<EventWithId> {
   const doc: EventDoc = {
     name: fields.name,
     startDate: fields.startDate,
+    endDate: fields.endDate ?? null,
     startTime: fields.startTime ?? null,
     status: 'active',
     createdBy,

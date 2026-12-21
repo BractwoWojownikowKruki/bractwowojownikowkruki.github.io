@@ -94,6 +94,15 @@ test('new event e-mail and push include an optional start time', () => {
   assert.equal(eventAddedPush(event).body, 'Trening · 2027-05-01 · godz. 09:30');
 });
 
+test('new event notifications include the end date of a multi-day event only', () => {
+  const event = { name: 'Zlot', startDate: '2027-05-01', endDate: '2027-05-03', description: null, discordUrl: null, mapUrl: null, noCampEquipment: false };
+  assert.match(eventAddedMessage('member@example.com', event, 'https://example.test').text, /Data zakończenia: 2027-05-03\n/);
+  assert.equal(eventAddedPush(event).body, 'Zlot · 2027-05-01 – 2027-05-03');
+  const oneDay = { ...event, endDate: '2027-05-01' };
+  assert.doesNotMatch(eventAddedMessage('member@example.com', oneDay, 'https://example.test').text, /Data zakończenia/);
+  assert.equal(eventAddedPush(oneDay).body, 'Zlot · 2027-05-01');
+});
+
 test('new event notifications omit the time when startTime is absent', () => {
   const event = { name: 'Zjazd', startDate: '2027-05-01', description: null, discordUrl: null, mapUrl: null, noCampEquipment: false };
   assert.match(eventAddedMessage('member@example.com', event, 'https://example.test').text, /Data rozpoczęcia: 2027-05-01\n/);

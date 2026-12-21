@@ -3962,6 +3962,16 @@ function requireDateString(value: unknown, message: string): string {
   return trimmed;
 }
 
+function optionalEventEndDate(value: unknown): string | null {
+  if (value === undefined || value === null || value === '') return null;
+  return requireDateString(value, 'Data zakończenia jest nieprawidłowa (RRRR-MM-DD).');
+}
+
+/** Both dates are YYYY-MM-DD, so plain string comparison orders them. */
+function assertEventDateOrder(startDate: string, endDate: string | null | undefined): void {
+  if (endDate && endDate < startDate) throw new AuthError('Data zakończenia nie może być wcześniejsza niż data rozpoczęcia.', 400);
+}
+
 async function handleListaWyjazdowaGetEvents(req: IncomingMessage, res: ServerResponse, deps: ServerDeps): Promise<void> {
   const identity = await deps.authenticateWojownicyUpload(req, res);
   const [events, allSignups, persons] = await Promise.all([
@@ -4009,6 +4019,8 @@ async function handleListaWyjazdowaPostEvent(req: IncomingMessage, res: ServerRe
   const body = await readJsonBody<Record<string, unknown>>(req, deps.maxJsonBodyBytes);
   const name = requireTrimmedString(body.name, LW_MAX_NAME_LENGTH, 'Nazwa wyjazdu jest wymagana.');
   const startDate = requireDateString(body.startDate, 'Data rozpoczęcia jest wymagana (RRRR-MM-DD).');
+  const endDate = optionalEventEndDate(body.endDate);
+  assertEventDateOrder(startDate, endDate);
   const startTime = optionalEventStartTime(body.startTime);
   const description = optionalTrimmedString(body.description, LW_MAX_EVENT_DESCRIPTION_LENGTH, 'Opis może mieć najwyżej 2000 znaków.');
   const noCampEquipment = optionalBoolean(body.noCampEquipment, 'Pole „bez sprzętu obozowego” musi być wartością logiczną.') ?? false;
@@ -4030,6 +4042,7 @@ async function handleListaWyjazdowaPostEvent(req: IncomingMessage, res: ServerRe
       changes: [
         { field: 'name', after: name },
         { field: 'startDate', after: startDate },
+        ...(endDate !== null ? [{ field: 'endDate', after: endDate }] : []),
         ...(startTime !== null ? [{ field: 'startTime', after: startTime }] : []),
         { field: 'status', after: 'active' },
         ...(description !== null ? [{ field: 'description', after: description }] : []),
@@ -4038,7 +4051,7 @@ async function handleListaWyjazdowaPostEvent(req: IncomingMessage, res: ServerRe
         ...(discordUrl !== null ? [{ field: 'discordUrl', after: discordUrl }] : []),
       ],
     },
-    tx => createEventUniqueSlug(tx, { name, startDate, startTime, description, noCampEquipment, mapUrl, discordUrl }, identity.email, eventId)
+    tx => createEventUniqueSlug(tx, { name, startDate, endDate, startTime, description, noCampEquipment, mapUrl, discordUrl }, identity.email, eventId)
       .catch(rethrowSlugConflict),
   );
   await notifyActiveMembersOfNewEvent(deps, event);
@@ -4053,6 +4066,7 @@ async function handleListaWyjazdowaPutEvent(req: IncomingMessage, res: ServerRes
   const fields: EventWritableFields = {};
   if (body.name !== undefined) fields.name = requireTrimmedString(body.name, LW_MAX_NAME_LENGTH, 'Nazwa wyjazdu nie może być pusta.');
   if (body.startDate !== undefined) fields.startDate = requireDateString(body.startDate, 'Data rozpoczęcia jest nieprawidłowa (RRRR-MM-DD).');
+  if (body.endDate !== undefined) fields.endDate = optionalEventEndDate(body.endDate);
   if (body.startTime !== undefined) fields.startTime = optionalEventStartTime(body.startTime);
   if (body.description !== undefined) {
     fields.description = body.description === null ? null : optionalTrimmedString(body.description, LW_MAX_EVENT_DESCRIPTION_LENGTH, 'Opis może mieć najwyżej 2000 znaków.');
@@ -4074,7 +4088,7 @@ async function handleListaWyjazdowaPutEvent(req: IncomingMessage, res: ServerRes
     await requireSkladkiAccess(req, res, deps, identity.email);
     fields.dueDate = body.dueDate === null ? null : requireDateString(body.dueDate, 'Nieprawidłowy termin płatności (RRRR-MM-DD).');
   }
-  const eventFieldCount = Number(fields.name !== undefined) + Number(fields.startDate !== undefined) + Number(fields.startTime !== undefined) + Number(fields.status !== undefined) + Number(fields.description !== undefined) + Number(fields.noCampEquipment !== undefined) + Number(fields.mapUrl !== undefined) + Number(fields.discordUrl !== undefined);
+  const eventFieldCount = Number(fields.name !== undefined) + Number(fields.startDate !== undefined) + Number(fields.endDate !== undefined) + Number(fields.startTime !== undefined) + Number(fields.status !== undefined) + Number(fields.description !== undefined) + Number(fields.noCampEquipment !== undefined) + Number(fields.mapUrl !== undefined) + Number(fields.discordUrl !== undefined);
   const feeFieldCount = Number(fields.skladkaFee !== undefined) + Number(fields.dueDate !== undefined);
   if (eventFieldCount === 0 && feeFieldCount === 0) {
     throw new AuthError('Podaj co najmniej jedno pole wyjazdu do zmiany.', 400);
@@ -4106,12 +4120,17 @@ async function handleListaWyjazdowaPutEvent(req: IncomingMessage, res: ServerRes
     async tx => {
       const existing = await tx.getDoc<EventDoc>('events', eventId);
       if (!existing) throw new AuthError('Nie znaleziono wyjazdu.', 404);
+      // Checked against the stored event too: moving only the start date must not overtake the end.
+      if (fields.startDate !== undefined || fields.endDate !== undefined) {
+        assertEventDateOrder(fields.startDate ?? existing.startDate, fields.endDate !== undefined ? fields.endDate : existing.endDate);
+      }
       const metadataInput = {
         actor: { email: identity.email },
         resource: { kind: 'event' as const, key: `event:${eventId}`, display: fields.name ?? existing.name },
         changes: [
           ...(fields.name !== undefined ? [{ field: 'name', before: existing.name, after: fields.name }] : []),
           ...(fields.startDate !== undefined ? [{ field: 'startDate', before: existing.startDate, after: fields.startDate }] : []),
+          ...(fields.endDate !== undefined ? [{ field: 'endDate', before: existing.endDate ?? null, after: fields.endDate }] : []),
           ...(fields.startTime !== undefined ? [{ field: 'startTime', before: existing.startTime ?? null, after: fields.startTime }] : []),
           ...(fields.status !== undefined ? [{ field: 'status', before: existing.status, after: fields.status }] : []),
           ...(fields.description !== undefined ? [{ field: 'description', before: existing.description ?? null, after: fields.description }] : []),
