@@ -877,6 +877,11 @@
   font-weight: 500;
   font-size: 12px;
   flex-shrink: 0;
+  /* KRKG-150: one column for every row, wide enough for a range across months ("30.11-2.12.2027"),
+     so the names line up whether a trip has one date or several. */
+  min-width: 8.5em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .lw-nav-item-name {
