@@ -7269,6 +7269,18 @@ test('POST /lista-wyjazdowa/events rejects a malformed or too early endDate', as
   });
 });
 
+test('POST /lista-wyjazdowa/events rejects dates that do not exist and accepts a leap day', async () => {
+  const deps = makeDeps({ firestore: makeListaWyjazdowaFirestore() });
+  await withServer(deps, async baseUrl => {
+    for (const fields of [{ startDate: '2027-02-29' }, { startDate: '2027-05-01', endDate: '2027-99-99' }, { startDate: '2027-02-01', endDate: '2027-02-31' }]) {
+      const res = await postListaWyjazdowa(baseUrl, '/lista-wyjazdowa/events', { name: 'Zlot', ...fields });
+      assert.equal(res.status, 400, JSON.stringify(fields));
+    }
+    const leap = await postListaWyjazdowa(baseUrl, '/lista-wyjazdowa/events', { name: 'Zlot', startDate: '2028-02-28', endDate: '2028-02-29' });
+    assert.equal(leap.status, 200);
+  });
+});
+
 test('PUT /lista-wyjazdowa/events updates and clears endDate and keeps it after the start date', async () => {
   const deps = makeDeps({ firestore: makeListaWyjazdowaFirestore() });
   await withServer(deps, async baseUrl => {

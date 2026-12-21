@@ -775,3 +775,15 @@ test('a name containing a date warns first and nothing is created when the user 
   assert.deepEqual(asked, ['Zlot 3.05']);
   assert.equal(harness.apiCalls.filter((call) => call.options.method === 'POST').length, 0);
 });
+
+test('a name containing a date is still saved when the user chooses to keep it', async () => {
+  const harness = createHarness();
+  await harness.signIn();
+  harness.setMutationResult(CREATED_EVENT);
+  harness.window.EventNameDate = { confirmName: async () => true };
+  const form = harness.elements.get('add-event-form') as unknown as FormElement;
+  form.name.value = 'Zlot 3.05';
+  form.startDate.value = '2027-05-03';
+  await form.dispatch('submit');
+  assert.equal(harness.apiCalls.filter((call) => call.options.method === 'POST').length, 1);
+});

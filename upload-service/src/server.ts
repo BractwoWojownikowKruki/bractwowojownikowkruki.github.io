@@ -3959,6 +3959,9 @@ const LW_DISCORD_URL_MESSAGE = 'Link do wątku na Discordzie musi być adresem U
 function requireDateString(value: unknown, message: string): string {
   const trimmed = requireTrimmedString(value, 10, message);
   if (!DATE_PATTERN.test(trimmed)) throw new AuthError(message, 400);
+  // The shape alone lets "2027-02-31" through: Date rolls such a day over, so it does not round-trip.
+  const parsed = new Date(`${trimmed}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== trimmed) throw new AuthError(message, 400);
   return trimmed;
 }
 
