@@ -137,6 +137,7 @@ function createHarness(event: Record<string, unknown>, options: { canManageSklad
       confirm: () => true,
       LwCalendar: {
         mountDropdowns: () => ({ refresh() {} }),
+        dateRangeText: (event: { startDate: string }) => event.startDate.split('-').reverse().join('.'),
         timePillHtml: (value: { startTime?: string }) => value.startTime
           ? `<span class="lw-time-pill"><span class="sr-only">Godzina rozpoczęcia: </span>${value.startTime}</span>`
           : '',

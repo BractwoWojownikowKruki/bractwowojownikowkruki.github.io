@@ -5,9 +5,11 @@ import vm from 'node:vm';
 
 const source = readFileSync(new URL('../public/shared/lw-calendar.js', import.meta.url), 'utf8');
 
-type Ev = { id: string; name: string; startDate: string; startTime?: string | null; status: string; description?: string };
+type Ev = { id: string; name: string; startDate: string; endDate?: string | null; startTime?: string | null; status: string; description?: string };
 type Cell = { iso: string; day: number; inMonth: boolean; events: Ev[] };
 type Cal = {
+  dateRangeText: (e: Ev) => string;
+  datePillHtml: (e: Ev, key: string, side: string) => string;
   googleUrl: (e: Ev) => string;
   timePillHtml: (e: Ev) => string;
   icsContent: (e: Ev) => string;
@@ -92,4 +94,29 @@ test('popover puts "Dodaj do swojego kalendarza" before the month and escapes na
   assert.doesNotMatch(html, /<b>x/);
   assert.match(html, /lipiec 2026/);
   assert.match(html, /lw-cal-day--current/);
+});
+
+const zlot: Ev = { id: 'z', name: 'Zlot', startDate: '2025-05-01', endDate: '2025-05-03', status: 'active' };
+
+test('date text is a short range for multi-day events only', () => {
+  assert.equal(cal.dateRangeText(zlot), '1-3.05.2025');
+  assert.equal(cal.dateRangeText({ ...zlot, startDate: '2025-04-30', endDate: '2025-05-02' }), '30.04-2.05.2025');
+  assert.equal(cal.dateRangeText({ ...zlot, startDate: '2025-12-30', endDate: '2026-01-02' }), '30.12.2025-2.01.2026');
+  assert.equal(cal.dateRangeText({ ...zlot, endDate: null }), '01.05.2025');
+  assert.equal(cal.dateRangeText({ ...zlot, endDate: '2025-05-01' }), '01.05.2025');
+});
+
+test('date pill shows the range', () => {
+  assert.match(cal.datePillHtml(zlot, 'k', 'start'), /1-3\.05\.2025/);
+});
+
+test('calendar exports cover every day of a multi-day event', () => {
+  assert.equal(new URL(cal.googleUrl(zlot)).searchParams.get('dates'), '20250501/20250504');
+  assert.match(cal.icsContent(zlot), /DTSTART;VALUE=DATE:20250501\r\nDTEND;VALUE=DATE:20250504\r\n/);
+});
+
+test('month grid marks every day of a multi-day event, across a month boundary', () => {
+  const span = { ...zlot, startDate: '2025-04-30', endDate: '2025-05-02' };
+  const days = cal.monthGrid(2025, 5, [span]).flat().filter((c) => c.events.length).map((c) => c.iso);
+  assert.deepEqual(Array.from(days), ['2025-04-30', '2025-05-01', '2025-05-02']);
 });

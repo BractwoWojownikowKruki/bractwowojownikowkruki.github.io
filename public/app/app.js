@@ -110,7 +110,7 @@ function datePillHtml(event, key, popoverSide) {
 
 function renderNearestEventWidget(events) {
   const upcoming = events
-    .filter((e) => e.status === 'active' && e.startDate >= todayIsoDate())
+    .filter((e) => e.status === 'active' && (e.endDate ?? e.startDate) >= todayIsoDate())
     .sort((a, b) => a.startDate.localeCompare(b.startDate));
   if (upcoming.length === 0) return null;
   const event = upcoming[0];
@@ -149,7 +149,9 @@ function renderNearestEventWidget(events) {
   nameLink.href = eventDetailHref(event);
   nameLink.textContent = event.name;
   const days = daysUntil(event.startDate);
-  widget.querySelector('.dashboard-event-countdown').textContent = `za ${days} ${days === 1 ? 'dzień' : 'dni'}`;
+  widget.querySelector('.dashboard-event-countdown').textContent = days <= 0 && event.endDate > event.startDate
+    ? 'trwa'
+    : `za ${days} ${days === 1 ? 'dzień' : 'dni'}`;
   widget.querySelector('.dashboard-event-date').append(attendeeBadge(event.attendingCount));
   widget.querySelector('.dashboard-event-date').insertAdjacentHTML('beforeend', window.EventLinkActions.html(event));
   window.EventLinkActions.wire(widget, () => event, async (currentEvent, field, value, closeModal) => {
@@ -186,7 +188,7 @@ function renderNearestEventWidget(events) {
 
 function renderMySignupsWidget(events) {
   const mine = events
-    .filter((e) => e.status === 'active' && e.viewerAttending && e.startDate >= todayIsoDate())
+    .filter((e) => e.status === 'active' && e.viewerAttending && (e.endDate ?? e.startDate) >= todayIsoDate())
     .sort((a, b) => a.startDate.localeCompare(b.startDate));
   // A plain <div>, not the whole-card <a> the other widgets use: this card can list several trips,
   // so the click target has to be each trip name on its own (KRKG-0094) - one card-wide link could

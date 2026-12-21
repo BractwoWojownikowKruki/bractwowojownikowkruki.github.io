@@ -21,6 +21,7 @@ function loadLwNav(now: string): { html: (params: { events: unknown[]; currentEv
         eventUrl: (event: { name: string; startDate: string }) => `https://www.kruki.org/lista-wyjazdowa/wyjazd/?do=${event.startDate}-${event.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
       },
       LwCalendar: {
+        dateRangeText: (event: { startDate: string }) => event.startDate.split('-').reverse().join('.'),
         timePillHtml: (event: { startTime?: string }) => event.startTime ? `<span class="lw-time-pill">${event.startTime}</span>` : '',
       },
     },

@@ -180,3 +180,25 @@ test('panelHtml offers "Usuń wyjazd" only when canDelete is set, next to - not 
   assert.match(staff, /<button type="button" class="btn-cancel lw-event-edit-delete" data-id-prefix="p">Usuń wyjazd<\/button>/);
   assert.match(staff, /Odwołaj wyjazd/);
 });
+
+const ranged = { id: 'e1', name: 'Zlot', startDate: '2027-05-01', endDate: '2027-05-03', description: null, status: 'active' };
+const rangedValues = { name: 'Zlot', startDate: '2027-05-01', endDate: '2027-05-03', startTime: '', description: '', mapUrl: '', discordUrl: '', noCampEquipment: false };
+
+test('panelHtml offers an optional end date pre-filled from the event', () => {
+  const { EventEditForm } = loadHarness('event-edit', ranged);
+  assert.match(EventEditForm.panelHtml(ranged, { idPrefix: 'event-edit' }), /id="event-edit-end-date" value="2027-05-03"/);
+});
+
+test('buildUpdateBody sends a changed or cleared end date only', () => {
+  const { EventEditForm } = loadHarness('event-edit', ranged);
+  assert.deepEqual({ ...EventEditForm.buildUpdateBody(ranged, rangedValues) }, {});
+  assert.deepEqual({ ...EventEditForm.buildUpdateBody(ranged, { ...rangedValues, endDate: '2027-05-04' }) }, { endDate: '2027-05-04' });
+  assert.deepEqual({ ...EventEditForm.buildUpdateBody(ranged, { ...rangedValues, endDate: '' }) }, { endDate: null });
+});
+
+test('validateForm rejects an end date before the start date', () => {
+  const { EventEditForm } = loadHarness('event-edit', ranged);
+  assert.match(EventEditForm.validateForm({ ...rangedValues, endDate: '2027-04-30' }), /Data zakończenia/);
+  assert.equal(EventEditForm.validateForm({ ...rangedValues, endDate: '2027-05-01' }), null);
+  assert.equal(EventEditForm.validateForm({ ...rangedValues, endDate: '' }), null);
+});

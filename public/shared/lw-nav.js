@@ -22,14 +22,6 @@
     }[ch]));
   }
 
-  // Bare DD.MM.YYYY string manipulation, not a Date object - startDate is already a bare calendar
-  // date with no time/timezone component (see lista-wyjazdowa.js's own formatDate for why parsing
-  // it through `new Date(...)` would risk a UTC-vs-local skew).
-  function formatDate(isoDate) {
-    const [y, m, d] = isoDate.split('-');
-    return `${d}.${m}.${y}`;
-  }
-
   function todayIsoDate() {
     const d = new Date();
     const month = String(d.getMonth() + 1).padStart(2, '0');
@@ -47,7 +39,7 @@
   function upcomingEvents(events) {
     const today = todayIsoDate();
     return events
-      .filter((e) => e.status === 'active' && e.startDate >= today)
+      .filter((e) => e.status === 'active' && (e.endDate ?? e.startDate) >= today)
       .sort((a, b) => a.startDate.localeCompare(b.startDate));
   }
 
@@ -64,7 +56,7 @@
     const itemsHtml = upcomingEvents(events)
       .map((e) => {
         const active = e.id === currentEventId;
-        return `<a href="${window.LwFriendlyUrl.eventUrl(e)}" class="lw-nav-item${active ? ' lw-nav-item--active' : ''}" role="menuitem"><span class="lw-nav-item-date">${escapeHtml(formatDate(e.startDate))}</span>${window.LwCalendar.timePillHtml(e)}<span class="lw-nav-item-name">${escapeHtml(e.name)}</span></a>`;
+        return `<a href="${window.LwFriendlyUrl.eventUrl(e)}" class="lw-nav-item${active ? ' lw-nav-item--active' : ''}" role="menuitem"><span class="lw-nav-item-date">${escapeHtml(window.LwCalendar.dateRangeText(e))}</span>${window.LwCalendar.timePillHtml(e)}<span class="lw-nav-item-name">${escapeHtml(e.name)}</span></a>`;
       })
       .join('');
     return `
