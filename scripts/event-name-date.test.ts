@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import vm from 'node:vm';
 
 const source = readFileSync(new URL('../public/shared/event-name-date.js', import.meta.url), 'utf8');
+const promptSource = readFileSync(new URL('../public/shared/person-registration-prompt.js', import.meta.url), 'utf8');
 const context: Record<string, unknown> = { window: {} };
 vm.runInNewContext(source, context, { filename: 'event-name-date.js' });
 const { containsDate, confirmName } = (context.window as {
@@ -29,27 +30,89 @@ test('a name without a date is accepted without any popup', async () => {
   assert.equal(await confirmName('Wolin'), true);
 });
 
-function fakeDialogContext() {
+type Listener = (event: { preventDefault(): void }) => void;
+
+/** Loads both shared scripts in page order around one fake dialog. */
+function fakeDialogContext({ showModalError }: { showModalError?: Error } = {}) {
   const buttons = new Map<string, () => void>();
-  const dialog: any = {
+  const dialogListeners = new Map<string, Listener>();
+  const focused: string[] = [];
+  const trigger = { isConnected: true, disabled: false, focus() { focused.push('trigger'); } };
+  const dialog = {
     isConnected: false,
-    setAttribute() {}, addEventListener() {}, showModal() {}, close() {},
+    open: false,
+    innerHTML: '',
+    setAttribute() {},
+    addEventListener(type: string, listener: Listener) { dialogListeners.set(type, listener); },
+    showModal() {
+      if (showModalError) throw showModalError;
+      dialog.open = true;
+    },
+    close() { dialog.open = false; },
     remove() { dialog.isConnected = false; },
-    querySelector: (selector: string) => ({ addEventListener: (_type: string, listener: () => void) => buttons.set(selector, listener), focus() {} }),
+    querySelector: (selector: string) => ({
+      addEventListener: (_type: string, listener: () => void) => buttons.set(selector, listener),
+      focus() { focused.push(selector); },
+    }),
   };
   const sandbox: Record<string, any> = {
     window: {},
-    document: { activeElement: null, createElement: () => dialog, body: { append: () => { dialog.isConnected = true; } } },
+    document: { activeElement: trigger, createElement: () => dialog, body: { append: () => { dialog.isConnected = true; } } },
   };
+  vm.runInNewContext(promptSource, sandbox, { filename: 'person-registration-prompt.js' });
   vm.runInNewContext(source, sandbox, { filename: 'event-name-date.js' });
-  return { confirm: sandbox.window.EventNameDate.confirmName as (name: string) => Promise<boolean>, buttons };
+  return {
+    confirm: sandbox.window.EventNameDate.confirmName as (name: string) => Promise<boolean>,
+    buttons, dialog, dialogListeners, focused, trigger,
+  };
 }
+
+const CANCEL = '.person-registration-dialog__cancel';
 
 for (const [button, expected] of [['confirm', true], ['cancel', false]] as const) {
   test(`the popup resolves ${expected} on its ${button} button`, async () => {
-    const { confirm, buttons } = fakeDialogContext();
+    const { confirm, buttons, dialog, focused } = fakeDialogContext();
     const answer = confirm('Zlot 3.05');
+    assert.deepEqual(focused, [CANCEL], 'the safe choice has the initial focus');
     buttons.get(`.person-registration-dialog__${button}`)!();
     assert.equal(await answer, expected);
+    assert.equal(dialog.isConnected, false);
+    assert.deepEqual(focused, [CANCEL, 'trigger'], 'focus returns to where the user was');
   });
 }
+
+test('the popup keeps its texts and button order', async () => {
+  const { confirm, buttons, dialog } = fakeDialogContext();
+  const answer = confirm('Zlot 3.05');
+  assert.match(dialog.innerHTML, />Data w nazwie wyjazdu\?<\/h2>/);
+  assert.match(dialog.innerHTML, />Nazwa wygląda, jakby zawierała datę\. Datę wpisuje się w osobnych polach „Data rozpoczęcia” i „Data zakończenia”\.<\/p>/);
+  assert.match(dialog.innerHTML, /__confirm">Zapisz mimo to<\/button>\s*<button[^>]*__cancel">Popraw nazwę<\/button>/);
+  assert.doesNotMatch(dialog.innerHTML, /<ul/);
+  buttons.get(CANCEL)!();
+  await answer;
+});
+
+test('Escape means the name should be corrected', async () => {
+  const { confirm, dialog, dialogListeners } = fakeDialogContext();
+  const answer = confirm('Zlot 3.05');
+  let prevented = false;
+  dialogListeners.get('cancel')!({ preventDefault() { prevented = true; } });
+  assert.equal(await answer, false);
+  assert.equal(prevented, true);
+  assert.equal(dialog.isConnected, false);
+});
+
+test('focus does not return to an element that was disabled while the popup was open', async () => {
+  const { confirm, buttons, focused, trigger } = fakeDialogContext();
+  const answer = confirm('Zlot 3.05');
+  trigger.disabled = true;
+  buttons.get(CANCEL)!();
+  await answer;
+  assert.deepEqual(focused, [CANCEL]);
+});
+
+test('a popup that cannot open is removed from the page and reported to the caller', async () => {
+  const { confirm, dialog } = fakeDialogContext({ showModalError: new Error('showModal unavailable') });
+  await assert.rejects(confirm('Zlot 3.05'), /showModal unavailable/);
+  assert.equal(dialog.isConnected, false);
+});

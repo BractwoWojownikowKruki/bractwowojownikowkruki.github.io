@@ -83,7 +83,12 @@
     return finish;
   }
 
-  function show(matches, fallbackFocus) {
+  /**
+   * Warning with an explicit "do it anyway" button and a focused, safe cancel button. Resolves true
+   * only on the first one. Texts are escaped; detailsHtml is inserted as is, so the caller escapes it.
+   * Also used by event-name-date.js (KRKG-151).
+   */
+  function confirmDialog({ title, description, detailsHtml, confirmLabel, cancelLabel, fallbackFocus }) {
     const activeElement = document.activeElement;
     const returnFocus = resolveFocusTarget(activeElement !== document.body ? activeElement : null, fallbackFocus);
     const dialog = document.createElement('dialog');
@@ -94,12 +99,12 @@
     dialog.setAttribute('aria-describedby', descriptionId);
     dialog.innerHTML = `
       <div class="person-registration-dialog__content">
-        <h2 id="${titleId}">Czy ta osoba już istnieje?</h2>
-        <p id="${descriptionId}">Znaleźliśmy osoby bez konta o takim samym pseudonimie lub imieniu i nazwisku. Wśród osób towarzyszących przypisanych do tego samego konta sprawdzamy też samo imię. Sprawdź poniższe dane. Jeśli to inna osoba, możesz kontynuować rejestrację w apce.</p>
-        <ul class="person-registration-dialog__matches" aria-labelledby="${titleId}" tabindex="0">${matches.map(candidateHtml).join('')}</ul>
+        <h2 id="${titleId}">${escapeHtml(title)}</h2>
+        <p id="${descriptionId}">${escapeHtml(description)}</p>
+        ${detailsHtml ?? ''}
         <div class="person-registration-dialog__actions">
-          <button type="button" class="person-registration-dialog__confirm">Tak, zarejestruj, to zupełnie inna osoba.</button>
-          <button type="button" class="person-registration-dialog__cancel">Anuluj</button>
+          <button type="button" class="person-registration-dialog__confirm">${escapeHtml(confirmLabel)}</button>
+          <button type="button" class="person-registration-dialog__cancel">${escapeHtml(cancelLabel)}</button>
         </div>
       </div>`;
     return new Promise((resolve, reject) => {
@@ -111,6 +116,18 @@
       } catch (error) {
         reject(error);
       }
+    });
+  }
+
+  function show(matches, fallbackFocus) {
+    const title = 'Czy ta osoba już istnieje?';
+    return confirmDialog({
+      title,
+      description: 'Znaleźliśmy osoby bez konta o takim samym pseudonimie lub imieniu i nazwisku. Wśród osób towarzyszących przypisanych do tego samego konta sprawdzamy też samo imię. Sprawdź poniższe dane. Jeśli to inna osoba, możesz kontynuować rejestrację w apce.',
+      detailsHtml: `<ul class="person-registration-dialog__matches" aria-label="${title}" tabindex="0">${matches.map(candidateHtml).join('')}</ul>`,
+      confirmLabel: 'Tak, zarejestruj, to zupełnie inna osoba.',
+      cancelLabel: 'Anuluj',
+      fallbackFocus,
     });
   }
 
@@ -279,5 +296,5 @@
     }
   }
 
-  window.PersonRegistrationPrompt = { run, confirmed, wasCancelled };
+  window.PersonRegistrationPrompt = { run, confirmed, wasCancelled, confirmDialog };
 }());
