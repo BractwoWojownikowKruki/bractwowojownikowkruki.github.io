@@ -7,6 +7,14 @@ import { checkSubmissionOwnership, issueSubmissionToken, verifySubmissionToken }
 import { checkReauthFreshness, issueSessionToken, maybeRenewSessionToken, verifySessionToken, type SessionClaims, type SessionSigningKey } from './session.ts';
 import type { SheetAllowlist } from './allowlist.ts';
 import { createDriveClient, resizeThumbnailUrl, type DriveClient } from './drive.ts';
+import {
+  addContributors,
+  deleteGalleryAttribution,
+  listContributorsByGallery,
+  listUploads,
+  mergeContributors,
+  recordUpload,
+} from './gallery-attribution.ts';
 import { createPeopleSyncTrigger, type PeopleSyncTrigger } from './people-sync.ts';
 import { createGithubClient, isValidRedirectPath, isValidRedirectTarget, type GithubClient } from './github.ts';
 import { mimeTypesEquivalent, sniffImageMimeType, SNIFF_BYTES } from './imageSniff.ts';
@@ -519,43 +527,6 @@ const folderKnownFileKeys = new Map<string, Set<string>>();
 function fileKeyFor(name: string, size: number, modifiedMs: number | undefined): string {
   const modifiedPart = modifiedMs !== undefined ? `:${Math.floor(modifiedMs / 1000)}` : '';
   return `${name}:${size}${modifiedPart}`;
-}
-
-// Who uploaded which photo, and when - shown as "Dodane przez" in the gallery's detail/lightbox
-// view (see GET /gallery-photos/uploaders). Stored as one small JSON file per gallery folder
-// (UPLOAD_LOG_FILE_NAME, via the existing generic readTextFile/writeTextFile - no new Drive
-// plumbing needed) rather than per-file Drive `properties`, which cap each value at 124 bytes -
-// too tight to reliably hold a Google profile picture URL.
-export interface UploadAttribution {
-  fileId: string;
-  email: string;
-  name?: string;
-  picture?: string;
-  uploadedAt: string;
-}
-
-const UPLOAD_LOG_FILE_NAME = '.uploads.json';
-
-async function readUploadLog(drive: DriveClient, folderId: string): Promise<UploadAttribution[]> {
-  const raw = await drive.readTextFile(folderId, UPLOAD_LOG_FILE_NAME);
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-// Serialized per folder via withFolderLock (the same lock reserveUploadSlot uses) - concurrent
-// uploads to the same gallery would otherwise race on this read-modify-write and silently drop
-// entries.
-function appendUploadAttribution(drive: DriveClient, folderId: string, entry: UploadAttribution): Promise<void> {
-  return withFolderLock(folderId, async () => {
-    const log = await readUploadLog(drive, folderId);
-    log.push(entry);
-    await drive.writeTextFile(folderId, UPLOAD_LOG_FILE_NAME, JSON.stringify(log));
-  });
 }
 
 function setCors(res: ServerResponse, allowedOrigin: string): void {
@@ -1692,7 +1663,10 @@ export interface GalleryListItem {
 let galleriesCache: { expiresAt: number; data: GalleryListItem[] } | null = null;
 
 async function buildGalleryList(deps: ServerDeps): Promise<GalleryListItem[]> {
-  const folders = await deps.drive.listGalleryFolders(deps.driveParentFolderId);
+  const [folders, contributorsByGallery] = await Promise.all([
+    deps.drive.listGalleryFolders(deps.driveParentFolderId),
+    listContributorsByGallery(deps.firestore),
+  ]);
   return Promise.all(
     folders.map(async folder => {
       const [manifest, coverThumbnailLink] = await Promise.all([
@@ -1703,7 +1677,7 @@ async function buildGalleryList(deps: ServerDeps): Promise<GalleryListItem[]> {
         id: folder.id,
         name: manifest?.name ?? folder.name,
         date: manifest?.date ?? folder.modifiedTime,
-        contributors: manifest?.contributors ?? [],
+        contributors: mergeContributors(manifest?.contributors, contributorsByGallery.get(folder.id)),
         coverThumbnailLink,
       };
     }),
@@ -5586,6 +5560,13 @@ async function handleDeleteDriveGallery(req: IncomingMessage, res: ServerRespons
     throw err;
   }
   logDestructiveAction('delete-drive-gallery', identity.email, folderId, 'ok');
+  // Best-effort: the gallery itself is already gone, so a failure here must not report the
+  // deletion as failed.
+  try {
+    await deleteGalleryAttribution(deps.firestore, folderId);
+  } catch (err) {
+    console.error('Nie udało się usunąć informacji o autorach zdjęć galerii:', err);
+  }
   // Invalidated immediately rather than left to expire on its own TTL, so the deletion is
   // reflected on the next /galleries call instead of up to galleriesCacheTtlMs later.
   galleriesCache = null;
@@ -5752,7 +5733,7 @@ async function handleUpload(req: IncomingMessage, res: ServerResponse, url: URL,
   // Best-effort: a failure here shouldn't fail an otherwise-successful upload (the photo is
   // already safely in Drive), just leave it unattributed in the detail view's "Dodane przez".
   try {
-    await appendUploadAttribution(deps.drive, folderId, {
+    await recordUpload(deps.firestore, folderId, {
       fileId: uploaded.id,
       email: identity.email,
       ...(identity.name ? { name: identity.name } : {}),
@@ -5809,11 +5790,10 @@ async function handleFinalize(req: IncomingMessage, res: ServerResponse, deps: S
         { field: 'finalized' as const, after: 'true' },
       ],
     },
-    async () => deps.drive.writeManifest(folderId, {
-      ...(name ? { name } : {}),
-      date,
-      contributors: [identity.email],
-    }),
+    async () => {
+      await addContributors(deps.firestore, folderId, [identity.email]);
+      await deps.drive.writeManifest(folderId, { ...(name ? { name } : {}), date });
+    },
   );
 
   // No albums.json/GitHub commit needed here - the app owns this folder (it created it), so
@@ -5859,8 +5839,7 @@ async function handleGalleryPhotosStart(req: IncomingMessage, res: ServerRespons
 }
 
 // Counterpart to /finalize for the same flow - the gallery already has a manifest with its own
-// name/date, so this only ever adds the uploader to `contributors` (never overwrites name/date)
-// rather than writing a fresh manifest from scratch.
+// name/date, so this keeps both and only adds the uploader to the gallery's contributors.
 //
 // setFolderPublic is called here too (idempotent - see its own comment in drive.ts), even though
 // /start already makes every new gallery's folder public up front. This is a self-healing
@@ -5878,8 +5857,6 @@ async function handleGalleryPhotosFinalize(req: IncomingMessage, res: ServerResp
   checkSubmissionOwnership(claims, folderId, identity.sub);
 
   const existing = await deps.drive.readManifest(folderId);
-  const contributors = new Set(existing?.contributors ?? []);
-  contributors.add(identity.email);
   await executeAuditedExternalMutation(
     deps.firestore,
     {
@@ -5890,10 +5867,12 @@ async function handleGalleryPhotosFinalize(req: IncomingMessage, res: ServerResp
     },
     async () => {
       await deps.drive.setFolderPublic(folderId);
+      // Before the manifest is rewritten without them, contributors that an older manifest still
+      // lists are carried over to Firestore.
+      await addContributors(deps.firestore, folderId, mergeContributors(existing?.contributors, [identity.email]));
       await deps.drive.writeManifest(folderId, {
         ...(existing?.name ? { name: existing.name } : {}),
         date: existing?.date ?? new Date().toISOString().slice(0, 10),
-        contributors: [...contributors],
       });
     },
   );
@@ -5908,7 +5887,7 @@ async function handleGalleryPhotoUploaders(req: IncomingMessage, res: ServerResp
   await deps.authenticate(req, res);
   const folderId = requireDriveId(url.searchParams.get('folderId'), 'Brak folderId.');
   await requireExistingGalleryFolder(deps, folderId, { allowCached: true });
-  const uploaders = await readUploadLog(deps.drive, folderId);
+  const uploaders = await listUploads(deps.firestore, deps.drive, folderId);
   sendJson(res, 200, { uploaders });
 }
 
