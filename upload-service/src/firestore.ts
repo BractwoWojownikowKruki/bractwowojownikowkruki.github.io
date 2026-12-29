@@ -88,6 +88,7 @@ export interface FirestoreLikeClient {
    * silently overwrite each other. `fn` may be invoked more than once if the underlying
    * implementation needs to retry on contention (mirrors `@google-cloud/firestore`'s own
    * `runTransaction` behavior) - keep it free of side effects beyond `tx.getDoc`/`tx.setDoc`.
+   * All reads must come before the first write; Firestore rejects a later read.
    */
   runTransaction<T>(fn: (tx: FirestoreTransaction) => Promise<T>): Promise<T>;
 }
@@ -242,7 +243,11 @@ export function createInMemoryFirestoreClient(): FirestoreLikeClient & {
         const pendingWrites = new Map<string, { collection: string; id: string; data: object }>();
         const pendingDeletes = new Set<string>();
         const tx: FirestoreTransaction = {
+          // Firestore refuses a read after the first write in a transaction, so this does too.
           async getDoc<D>(collection: string, id: string): Promise<D | null> {
+            if (pendingWrites.size > 0 || pendingDeletes.size > 0) {
+              throw new Error('Firestore transactions require all reads to be executed before all writes.');
+            }
             const m = collectionMap(collection);
             return m.has(id) ? (m.get(id) as D) : null;
           },

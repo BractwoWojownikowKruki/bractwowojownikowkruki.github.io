@@ -135,7 +135,7 @@ import {
   type SignupWritableFields,
 } from './signups.ts';
 import { getGrantedRoles, getEffectiveRoles, satisfiesRole, requireRole, setGrantedRoles, listAllGrantedRoles, createRoleAuthorizer } from './roles.ts';
-import { listDuesForYear, saveDues, getCharge, saveCharge, listExtraCharges, listAnnualYears, listExtraStatuses, getExtraStatus, saveExtraStatus, deleteExtraCharge, newAnnualChargeDoc, newExtraChargeDoc, applyExtraChargeFields, getPaymentInfo, savePaymentInfo, annualChargeId, type DuesChargeDoc, type ExtraChargeWritableFields, getDuesYearFee, saveDuesYearFee, type DuesYearFeeDoc, type DuesYearFeeWritableFields, getDues, normalizeDuesStatus, effectiveDuesStatus, effectiveWpisoweStatus, isDuesStatus, normalizeSkladkaStatus, type DuesStatus } from './dues.ts';
+import { listDuesForYear, saveDues, getCharge, saveCharge, listExtraCharges, listAnnualYears, listExtraStatuses, listExtraStatusesOfPerson, EXTRA_STATUS_COLLECTION, getExtraStatus, saveExtraStatus, deleteExtraCharge, newAnnualChargeDoc, newExtraChargeDoc, applyExtraChargeFields, getPaymentInfo, savePaymentInfo, annualChargeId, type DuesChargeDoc, type ExtraChargeWritableFields, getDuesYearFee, saveDuesYearFee, type DuesYearFeeDoc, type DuesYearFeeWritableFields, getDues, normalizeDuesStatus, effectiveDuesStatus, effectiveWpisoweStatus, isDuesStatus, normalizeSkladkaStatus, type DuesStatus } from './dues.ts';
 import { buildSharedFileDoc, saveFileInTransaction, deleteFileInTransaction, getFileInTransaction, listFiles, InvalidFileUrlError, type SharedFileDoc } from './files.ts';
 import {
   buildEquipmentDoc,
@@ -147,6 +147,7 @@ import {
   listEquipment,
   listEquipmentIdsOwnedBy,
   releaseEquipmentToTeamInTransaction,
+  keepEquipmentIdsStillOwnedBy,
   equipmentPhotos,
   withPhotoAdded,
   withMainPhoto,
@@ -5274,9 +5275,10 @@ async function handleListaWyjazdowaDeletePerson(req: IncomingMessage, res: Serve
       ],
     },
     async tx => {
+      const ownedIds = await keepEquipmentIdsStillOwnedBy(tx, equipmentIds, existing.personId);
       const deleted = await softDeletePerson(tx, existing.personId, identity.email);
       if (!deleted) throw new AuthError('Nie znaleziono takiej osoby.', 404);
-      await releaseEquipmentToTeamInTransaction(tx, equipmentIds, existing.personId, deleted.sectionId, identity.email);
+      await releaseEquipmentToTeamInTransaction(tx, ownedIds, deleted.sectionId, identity.email);
       return deleted;
     },
   );
@@ -5323,8 +5325,8 @@ async function handleListaWyjazdowaGetPersons(req: IncomingMessage, res: ServerR
   });
 }
 
-// KRKG-0091: manager-only permanent removal - the person record, profile, every signup and every annual-dues
-// record keyed by this person. Unlike the tombstone it also drops the person from past trips (their
+// KRKG-0091: manager-only permanent removal - the person record, profile, every signup, every annual-dues
+// record and every extra-charge status keyed by this person. Unlike the tombstone it also drops the person from past trips (their
 // counts change); this is the escape hatch for a mistaken duplicate. Immutable audit events are
 // never removed, so the purge stays traceable via person.purged. Admin/hovding-only.
 async function handleListaWyjazdowaDeletePersonPermanent(req: IncomingMessage, res: ServerResponse, deps: ServerDeps): Promise<void> {
@@ -5336,9 +5338,10 @@ async function handleListaWyjazdowaDeletePersonPermanent(req: IncomingMessage, r
   if (!existing) throw new AuthError('Nie znaleziono takiej osoby.', 404);
   // Collections cannot be scanned inside a Firestore transaction, so the doc ids to delete are
   // resolved first and only the deletes (plus the audit event) run transactionally.
-  const [signups, dues] = await Promise.all([
+  const [signups, dues, extraStatuses] = await Promise.all([
     deps.firestore.listDocs<{ memberEmail?: string }>('signups'),
     deps.firestore.listDocs<{ email?: string }>('duesAnnual'),
+    listExtraStatusesOfPerson(deps.firestore, existing.personId),
   ]);
   const signupIds = signups.filter(({ data }) => data.memberEmail === existing.personId).map(({ id }) => id);
   const duesIds = dues.filter(({ data }) => data.email === existing.personId).map(({ id }) => id);
@@ -5355,19 +5358,22 @@ async function handleListaWyjazdowaDeletePersonPermanent(req: IncomingMessage, r
         { field: 'deleted', before: false, after: true },
         { field: 'droppedSignups', after: signupIds.length },
         { field: 'droppedDues', after: duesIds.length },
+        { field: 'droppedExtraDues', after: extraStatuses.length },
         { field: 'releasedEquipment', after: equipmentIds.length },
       ],
     },
     async tx => {
+      const ownedIds = await keepEquipmentIdsStillOwnedBy(tx, equipmentIds, existing.personId);
       for (const id of signupIds) await tx.deleteDoc('signups', id);
       for (const id of duesIds) await tx.deleteDoc('duesAnnual', id);
-      await releaseEquipmentToTeamInTransaction(tx, equipmentIds, existing.personId, existing.sectionId, identity.email);
+      for (const { id } of extraStatuses) await tx.deleteDoc(EXTRA_STATUS_COLLECTION, id);
+      await releaseEquipmentToTeamInTransaction(tx, ownedIds, existing.sectionId, identity.email);
       await tx.deleteDoc('listaWyjazdowaProfile', existing.personId);
       await tx.deleteDoc('persons', existing.personId);
       return { personId: existing.personId };
     },
   );
-  sendJson(res, 200, { personId: existing.personId, deletedSignups: signupIds.length, deletedDues: duesIds.length });
+  sendJson(res, 200, { personId: existing.personId, deletedSignups: signupIds.length, deletedDues: duesIds.length, deletedExtraDues: extraStatuses.length });
 }
 
 async function handleListaWyjazdowaPutPersonOwner(req: IncomingMessage, res: ServerResponse, deps: ServerDeps): Promise<void> {
@@ -5421,8 +5427,10 @@ async function handleListaWyjazdowaPutPersonAccount(req: IncomingMessage, res: S
           { field: 'ownerPersonId', before: merged.outcome.previousOwnerPersonId, after: null },
           { field: 'movedSignups', after: merged.outcome.movedSignups.length },
           { field: 'movedDues', after: merged.outcome.movedDues.length },
+          { field: 'movedExtraDues', after: merged.outcome.movedExtraDues.length },
           { field: 'droppedSignups', after: merged.outcome.droppedSignups.length },
           { field: 'droppedDues', after: merged.outcome.droppedDues.length },
+          { field: 'droppedExtraDues', after: merged.outcome.droppedExtraDues.length },
           { field: 'repointedEquipment', after: merged.outcome.repointedEquipment.length },
           { field: 'profileMerged', after: merged.outcome.profileWritten },
         ],

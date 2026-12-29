@@ -141,8 +141,10 @@ const personFields = {
   mergedInto: 'roleRestricted',
   movedSignups: 'roleRestricted',
   movedDues: 'roleRestricted',
+  movedExtraDues: 'roleRestricted',
   droppedSignups: 'roleRestricted',
   droppedDues: 'roleRestricted',
+  droppedExtraDues: 'roleRestricted',
   profileMerged: 'roleRestricted',
   // KRKG-97: private equipment re-pointed to the account on a merge, or released to team on purge/deactivation.
   repointedEquipment: 'roleRestricted',

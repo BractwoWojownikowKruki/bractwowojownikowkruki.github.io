@@ -107,31 +107,31 @@ export async function getEquipmentInTransaction(tx: FirestoreTransaction, id: st
 
 /** Ids of every equipment item privately owned by `ownerPersonId` (case-insensitive, like the other
  * person-key comparisons). Read outside a transaction, which cannot scan a collection; the callers
- * re-read each id inside their transaction before writing (see the reassign helpers below). */
+ * re-check the ids inside their transaction with `keepEquipmentIdsStillOwnedBy`. */
 export async function listEquipmentIdsOwnedBy(client: FirestoreLikeClient, ownerPersonId: string): Promise<string[]> {
   const owner = ownerPersonId.toLowerCase();
   const all = await client.listDocs<EquipmentDoc>(COLLECTION);
   return all.filter((d) => d.data.belongsToPersonId?.toLowerCase() === owner).map((d) => d.id);
 }
 
-/** Shared core of the two reassign helpers below: re-reads each id inside the transaction and writes
- * only the items still owned by `fromPersonId` - an item whose owner changed since the scan is left alone. */
-async function reassignOwnedEquipmentInTransaction(
+/** The ids still owned by `ownerPersonId`, read inside the transaction - an item whose owner changed
+ * since the scan is left alone. Separate from the writes below because a transaction must finish all
+ * its reads before the first write. */
+export async function keepEquipmentIdsStillOwnedBy(tx: FirestoreTransaction, ids: string[], ownerPersonId: string): Promise<string[]> {
+  const owner = ownerPersonId.toLowerCase();
+  const docs = await Promise.all(ids.map((id) => tx.getDoc<EquipmentDoc>(COLLECTION, id)));
+  return ids.filter((_, i) => docs[i]?.belongsToPersonId?.toLowerCase() === owner);
+}
+
+async function reassignEquipmentInTransaction(
   tx: FirestoreTransaction,
   ids: string[],
-  fromPersonId: string,
   changes: Pick<EquipmentDoc, 'belongsToPersonId' | 'sectionId'>,
   updatedByEmail: string,
-): Promise<string[]> {
-  const from = fromPersonId.toLowerCase();
-  const changed: string[] = [];
+): Promise<void> {
   for (const id of ids) {
-    const existing = await tx.getDoc<EquipmentDoc>(COLLECTION, id);
-    if (!existing || existing.belongsToPersonId?.toLowerCase() !== from) continue;
     await tx.setDoc(COLLECTION, id, { ...changes, updatedAt: new Date().toISOString(), updatedBy: updatedByEmail.toLowerCase() });
-    changed.push(id);
   }
-  return changed;
 }
 
 /** Merge (KRKG-97): a person's private equipment follows them to the account they were merged into,
@@ -139,11 +139,10 @@ async function reassignOwnedEquipmentInTransaction(
 export async function repointEquipmentOwnerInTransaction(
   tx: FirestoreTransaction,
   ids: string[],
-  fromPersonId: string,
   accountEmail: string,
   updatedByEmail: string,
-): Promise<string[]> {
-  return reassignOwnedEquipmentInTransaction(tx, ids, fromPersonId, { belongsToPersonId: accountEmail.toLowerCase(), sectionId: null }, updatedByEmail);
+): Promise<void> {
+  return reassignEquipmentInTransaction(tx, ids, { belongsToPersonId: accountEmail.toLowerCase(), sectionId: null }, updatedByEmail);
 }
 
 /** Purge and deactivation (KRKG-97): the person no longer resolves, so their private equipment becomes
@@ -152,11 +151,10 @@ export async function repointEquipmentOwnerInTransaction(
 export async function releaseEquipmentToTeamInTransaction(
   tx: FirestoreTransaction,
   ids: string[],
-  fromPersonId: string,
   sectionId: string,
   updatedByEmail: string,
-): Promise<string[]> {
-  return reassignOwnedEquipmentInTransaction(tx, ids, fromPersonId, { belongsToPersonId: null, sectionId }, updatedByEmail);
+): Promise<void> {
+  return reassignEquipmentInTransaction(tx, ids, { belongsToPersonId: null, sectionId }, updatedByEmail);
 }
 
 export async function listEquipment(client: FirestoreLikeClient, limit: number = MAX_LISTED_EQUIPMENT): Promise<EquipmentDoc[]> {

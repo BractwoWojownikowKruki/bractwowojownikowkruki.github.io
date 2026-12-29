@@ -1,4 +1,4 @@
-import type { FirestoreLikeClient, FirestoreTransaction } from './firestore.ts';
+import type { FirestoreDoc, FirestoreLikeClient, FirestoreTransaction } from './firestore.ts';
 
 type FirestoreWriteContext = Pick<FirestoreLikeClient, 'getDoc' | 'setDoc'>;
 
@@ -217,7 +217,7 @@ export interface ExtraStatusDoc {
 }
 
 const CHARGES_COLLECTION = 'duesCharges';
-const EXTRA_STATUS_COLLECTION = 'duesExtraStatus';
+export const EXTRA_STATUS_COLLECTION = 'duesExtraStatus';
 const PAYMENT_INFO_COLLECTION = 'duesPaymentInfo';
 const PAYMENT_INFO_ID = 'current';
 
@@ -307,6 +307,13 @@ export async function listAnnualYears(client: FirestoreLikeClient): Promise<numb
 export async function listExtraStatuses(client: FirestoreLikeClient, chargeId: string): Promise<ExtraStatusDoc[]> {
   const all = await client.listDocs<ExtraStatusDoc>(EXTRA_STATUS_COLLECTION);
   return all.map((d) => d.data).filter((d) => d.chargeId === chargeId && isDuesStatus(d.status));
+}
+
+/** Every extra-charge status stored for one person, across all charges. */
+export async function listExtraStatusesOfPerson(client: FirestoreLikeClient, personId: string): Promise<FirestoreDoc<ExtraStatusDoc>[]> {
+  const key = personId.toLowerCase();
+  const all = await client.listDocs<ExtraStatusDoc>(EXTRA_STATUS_COLLECTION);
+  return all.filter(({ data }) => data.personId.toLowerCase() === key);
 }
 
 export async function getExtraStatus(
