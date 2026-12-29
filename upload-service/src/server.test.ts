@@ -300,6 +300,50 @@ test('OPTIONS returns 204 with CORS headers', async () => {
   });
 });
 
+// Sent over the raw socket because fetch normalizes the request target and the Host header.
+function rawGet(baseUrl: string, path: string, headers: Record<string, string> = {}): Promise<number> {
+  const socketPath = localServerSockets.get(new URL(baseUrl).hostname);
+  return new Promise((resolve, reject) => {
+    const req = httpRequest({ socketPath, path, headers, timeout: 2000 }, res => {
+      res.resume();
+      res.once('end', () => resolve(res.statusCode ?? 0));
+      res.once('error', reject);
+    });
+    req.once('timeout', () => req.destroy(new Error('No response within 2 s')));
+    req.once('error', reject);
+    req.end();
+  });
+}
+
+test('an unparsable request target gets 400 and the server keeps answering', async () => {
+  await withServer(makeDeps(), async baseUrl => {
+    assert.equal(await rawGet(baseUrl, '//'), 400);
+    assert.equal(await rawGet(baseUrl, '/whoami'), 200);
+  });
+});
+
+test('the Host header has no effect on routing', async () => {
+  await withServer(makeDeps(), async baseUrl => {
+    assert.equal(await rawGet(baseUrl, '/whoami', { Host: 'not a host' }), 200);
+  });
+});
+
+test('an error after the response has started closes the connection and the server keeps answering', async () => {
+  // A value JSON cannot represent makes the handler throw after the headers are written.
+  const unserializable = { ...fakeSessionClaims({ sub: 'sub-1', email: 'alice@gmail.com' }), name: 1n as unknown as string };
+  let calls = 0;
+  const deps = makeDeps({
+    authenticate: async () => {
+      calls += 1;
+      return calls === 1 ? unserializable : fakeSessionClaims({ sub: 'sub-1', email: 'alice@gmail.com' });
+    },
+  });
+  await withServer(deps, async baseUrl => {
+    await assert.rejects(rawGet(baseUrl, '/whoami'), { code: 'ECONNRESET' });
+    assert.equal(await rawGet(baseUrl, '/whoami'), 200);
+  });
+});
+
 // Required for the browser to actually send/receive the session cookie on a credentials:
 // "include" fetch (KRKG-0036 Phase 1) - without this header a credentialed cross-origin request
 // is rejected by the browser regardless of Access-Control-Allow-Origin being correct.
