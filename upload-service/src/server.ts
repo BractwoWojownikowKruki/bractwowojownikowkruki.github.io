@@ -433,6 +433,9 @@ async function executeDeclaredAuditedMutation<T, Actions extends readonly AuditA
 // own upload concurrency as if that were an enforceable boundary, which it wasn't: nothing
 // stops a valid caller from issuing far more concurrent requests directly.
 const activeSubmissionCounts = new Map<string, number>();
+// The files (fileKeyFor keys) that were part of the listing a folder's counter started from - see
+// releaseSlotOfMissingFile.
+const countedListingKeys = new Map<string, Set<string>>();
 // Keyed by plain folderId for reserveUploadSlot's own lock, and by a more specific
 // `dup:<folderId>:<name>:<size>:<mtime>` key for the per-file dedupe lock further below - an
 // unbounded key space (one entry per photo ever uploaded, for the lifetime of a long-lived Cloud
@@ -474,8 +477,9 @@ async function reserveUploadSlot(
   return withFolderLock(folderId, async () => {
     let current = activeSubmissionCounts.get(folderId);
     if (current === undefined) {
-      const existing = await drive.listFiles(folderId);
-      current = existing.length;
+      const existingKeys = await listFolderFileKeys(drive, folderId);
+      current = existingKeys.length;
+      countedListingKeys.set(folderId, new Set(existingKeys));
     }
     if (current >= maxFilesPerSubmission) {
       activeSubmissionCounts.set(folderId, current);
@@ -493,6 +497,18 @@ function releaseUploadSlot(folderId: string): void {
   if (current !== undefined && current > 0) {
     activeSubmissionCounts.set(folderId, current - 1);
   }
+}
+
+// Releases the slot of a file that has since been deleted or moved out of the folder, so it can be
+// added again even when the folder was full. A file uploaded by this instance always holds a slot;
+// one only seen in a listing holds a slot only if the counter started from a listing that had it.
+// Uses reserveUploadSlot's lock, so a counter that is just being started is complete by then.
+async function releaseSlotOfMissingFile(folderId: string, key: string, uploadedId: string | null): Promise<void> {
+  await withFolderLock(folderId, async () => {
+    if (uploadedId !== null || countedListingKeys.get(folderId)?.delete(key)) {
+      releaseUploadSlot(folderId);
+    }
+  });
 }
 
 // Same in-process, single-instance approach as activeSubmissionCounts above, this time tracking
@@ -520,7 +536,11 @@ function releaseUploadSlot(folderId: string): void {
 // their format), so this only matters for the same deliberately-crafted or mislabeled inputs
 // sanitization exists to normalize in the first place - not treated as worth a fifth field on
 // top of the trade-off already made above.
-const folderKnownFileKeys = new Map<string, Set<string>>();
+//
+// Maps each key to the Drive id of the file this instance uploaded, or to null for a file it has
+// only seen in a folder listing. Photos are deleted directly in Drive, so an entry is a hint that
+// isKnownFileStillInDrive confirms before an upload is skipped.
+const folderKnownFileKeys = new Map<string, Map<string, string | null>>();
 
 // modifiedMs is the source file's own last-modified time in epoch ms (undefined when the client
 // or a pre-existing Drive file doesn't have one) - rounded to whole seconds since Drive doesn't
@@ -528,6 +548,21 @@ const folderKnownFileKeys = new Map<string, Set<string>>();
 function fileKeyFor(name: string, size: number, modifiedMs: number | undefined): string {
   const modifiedPart = modifiedMs !== undefined ? `:${Math.floor(modifiedMs / 1000)}` : '';
   return `${name}:${size}${modifiedPart}`;
+}
+
+async function listFolderFileKeys(drive: DriveClient, folderId: string): Promise<string[]> {
+  const files = await drive.listFiles(folderId);
+  return files.map(f => fileKeyFor(f.name, f.size, f.modifiedTime ? Date.parse(f.modifiedTime) : undefined));
+}
+
+// A file uploaded by this instance is looked up by id (folderExists works for any Drive item),
+// because a listing made right after an upload may not include it yet - a quick retry of the same
+// upload would then add a second copy. A file renamed in Drive still counts as present.
+async function isKnownFileStillInDrive(drive: DriveClient, folderId: string, key: string, uploadedId: string | null): Promise<boolean> {
+  if (uploadedId !== null) {
+    return (await drive.folderExists(uploadedId)) && (await drive.getFolderParentId(uploadedId)) === folderId;
+  }
+  return (await listFolderFileKeys(drive, folderId)).includes(key);
 }
 
 function setCors(res: ServerResponse, allowedOrigin: string): void {
@@ -721,7 +756,17 @@ async function readJsonBody<T>(req: IncomingMessage, maxBytes: number): Promise<
     }
     chunks.push(chunk as Buffer);
   }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8')) as T;
+  let body: unknown;
+  try {
+    body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    throw new AuthError('Nieprawidłowa treść żądania.', 400);
+  }
+  // Every endpoint reads named fields from its body, so anything but an object is a caller error.
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    throw new AuthError('Nieprawidłowa treść żądania.', 400);
+  }
+  return body as T;
 }
 
 function requireSubmissionToken(req: IncomingMessage): string {
@@ -1771,7 +1816,8 @@ async function handleAboutUs(res: ServerResponse, url: URL, deps: ServerDeps): P
 // Public like /about-us (the nightly sync-people-photos job calls it without credentials): the
 // main photo of every equipment item that has one, so the job can cache a 64px avatar per item.
 // Exposes only the item id and the photo's Cloud Storage URL (already a public, unguessable
-// link) - never the description, owner or any other field.
+// link) - never the description, owner or any other field. Rate limited rather than cached: the
+// job runs right after a photo change and must not be served the list from before it.
 async function handleEquipmentAvatars(res: ServerResponse, deps: ServerDeps): Promise<void> {
   const items = (await listEquipment(deps.firestore)).flatMap((doc) => {
     const photo = equipmentPhotos(doc)[0];
@@ -2307,8 +2353,8 @@ async function handleAdminDeleteRedirect(req: IncomingMessage, res: ServerRespon
   sendJson(res, 200, { ok: true });
 }
 
-// Shared guard for the public, unauthenticated social-media GET endpoints - see rate-limit.ts
-// for why they need one. Returns true (and has already written the 429 response) when the
+// Shared guard for the public, unauthenticated social-media and equipment GET endpoints - see
+// rate-limit.ts for why they need one. Returns true (and has already written the 429 response) when the
 // caller should stop, so route handlers below can `if (rejectIfRateLimited(...)) return;`... but
 // since these live in a single if/else dispatch chain rather than their own functions, callers
 // instead write `if (!rejectIfRateLimited(req, res)) await handleX(...)`.
@@ -5720,16 +5766,26 @@ async function handleUpload(req: IncomingMessage, res: ServerResponse, url: URL,
     // does and doesn't mean here.
     const dedupeKey = `dup:${folderId}:${fileKeyFor(decodedFileName, contentLength, lastModifiedMs)}`;
     const result = await withFolderLock(dedupeKey, async () => {
+      const key = fileKeyFor(decodedFileName, contentLength, lastModifiedMs);
       let known = folderKnownFileKeys.get(folderId as string);
       if (!known) {
-        const existing = await deps.drive.listFiles(folderId as string);
-        known = new Set(existing.map(f => fileKeyFor(f.name, f.size, f.modifiedTime ? Date.parse(f.modifiedTime) : undefined)));
+        const existingKeys = await listFolderFileKeys(deps.drive, folderId as string);
+        // Another file's upload may have created the folder's map while the listing was loading.
+        known = folderKnownFileKeys.get(folderId as string) ?? new Map<string, string | null>();
         folderKnownFileKeys.set(folderId as string, known);
+        for (const existingKey of existingKeys) {
+          if (!known.has(existingKey)) known.set(existingKey, null);
+        }
+        if (existingKeys.includes(key)) return null;
       }
-      const key = fileKeyFor(decodedFileName, contentLength, lastModifiedMs);
-      if (known.has(key)) return null;
+      const uploadedId = known.get(key);
+      if (uploadedId !== undefined) {
+        if (await isKnownFileStillInDrive(deps.drive, folderId as string, key, uploadedId)) return null;
+        known.delete(key);
+        await releaseSlotOfMissingFile(folderId as string, key, uploadedId);
+      }
       const uploadResult = await uploadAudited();
-      known.add(key);
+      known.set(key, uploadResult.id);
       return uploadResult;
     });
     if (result === null) {
@@ -6603,7 +6659,7 @@ export function createRequestListener(deps: ServerDeps) {
       } else if (req.method === 'GET' && url.pathname === '/about-us') {
         await handleAboutUs(res, url, deps);
       } else if (req.method === 'GET' && url.pathname === '/equipment-avatars') {
-        await handleEquipmentAvatars(res, deps);
+        if (!rejectIfRateLimited(req, res)) await handleEquipmentAvatars(res, deps);
       } else if (req.method === 'GET' && url.pathname === '/admin/whoami') {
         await handleAdminWhoami(req, res, deps);
       } else if (req.method === 'GET' && url.pathname === '/admin/members/whoami') {

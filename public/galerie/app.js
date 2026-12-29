@@ -211,10 +211,9 @@ function renderCard(album, mode = 'focus') {
       <div class="card-cover">
         <a href="${escapeAttr(coverHref)}"${coverExtraAttrs} aria-label="Otwórz album">
           <img
-            src="${escapeAttr(album.cover)}"
+            src="${escapeAttr(album.cover ?? GALLERY_COVER_PLACEHOLDER)}"
             alt="${escapeAttr(album.title)}"
             loading="lazy"
-            onerror="this.src='../covers/placeholder.jpg'"
           />
         </a>
         ${badge}
