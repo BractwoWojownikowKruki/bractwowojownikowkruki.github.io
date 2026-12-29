@@ -2508,7 +2508,7 @@ async function handleAdminUploadPhoto(req: IncomingMessage, res: ServerResponse,
   requireDriveId(folderId, 'Brak folderId lub fileName.');
   requireAllowedMimeType(mimeType, deps.allowedMimeTypes);
   await requirePersonFolder(deps, folderId);
-  const safeFileName = sanitizeUploadFileName(decodeURIComponent(fileName), mimeType);
+  const safeFileName = sanitizeUploadFileName(fileName, mimeType);
   const { result: uploaded } = await executeAuditedExternalMutation(deps.firestore, { action: 'profile.person.photo.added', actor: { email: identity.email }, resource: { kind: 'person', key: `person:${folderId}`, display: folderId }, changes: [{ field: 'fileId', after: 'pending' }] }, async () => deps.drive.uploadFileStream(folderId, safeFileName, mimeType, validatedUploadStream(req, deps.maxFileBytes, mimeType)), { eventInput: file => ({ action: 'profile.person.photo.added', actor: { email: identity.email }, resource: { kind: 'person', key: `person:${folderId}`, display: folderId }, changes: [{ field: 'fileId', after: file.id }] }) });
   invalidateAboutUsCache();
   await deps.peopleSync?.request();
@@ -3086,7 +3086,7 @@ async function handleWojownicyUploadPhoto(req: IncomingMessage, res: ServerRespo
   const claims = verifySubmissionToken(requireSubmissionToken(req), deps.submissionTokenSecret);
   checkSubmissionOwnership(claims, folderId, identity.sub);
 
-  const targetName = isMain ? `!main.${extensionForMimeType(mimeType)}` : sanitizeUploadFileName(decodeURIComponent(fileName), mimeType);
+  const targetName = isMain ? `!main.${extensionForMimeType(mimeType)}` : sanitizeUploadFileName(fileName, mimeType);
   await executeAuditedExternalMutation(
     deps.firestore,
     {
@@ -3219,7 +3219,7 @@ async function handleMembershipPhoto(req: IncomingMessage, res: ServerResponse, 
   const member = await requirePendingApplicant(deps, identity.email);
   if (member.stagingFolderId !== folderId) throw new AuthError('Nieprawidłowy folder zgłoszenia.', 403);
 
-  const targetName = isMain ? `!main.${extensionForMimeType(mimeType)}` : sanitizeUploadFileName(decodeURIComponent(fileName), mimeType);
+  const targetName = isMain ? `!main.${extensionForMimeType(mimeType)}` : sanitizeUploadFileName(fileName, mimeType);
   const resource = { kind: 'memberSubmission' as const, key: `member:${identity.email.toLowerCase()}:submission:${folderId}`, display: folderId };
   await executeAuditedExternalMutation(
     deps.firestore,
@@ -5635,7 +5635,7 @@ async function handleUpload(req: IncomingMessage, res: ServerResponse, url: URL,
 
   // Sanitized before the dedupe key below is computed, so "the same file uploaded twice" and
   // "the stored name" always agree - see sanitizeUploadFileName's comment for what this guards.
-  const decodedFileName = sanitizeUploadFileName(decodeURIComponent(fileName), mimeType);
+  const decodedFileName = sanitizeUploadFileName(fileName, mimeType);
   // Only possible when the client sent Content-Length (a real File body always does) and/or
   // lastModifiedMs (the browser's File.lastModified - both dodaj-galerie.js and
   // dodaj-zdjecia.js send it); skip duplicate detection entirely rather than guess if missing.
