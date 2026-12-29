@@ -152,9 +152,11 @@ const RESERVED_REDIRECT_PATHS = new Set([
 ]);
 
 const REDIRECT_PATH_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+// The build creates a directory named after the alias, and file systems cap a name at 255 bytes.
+export const REDIRECT_PATH_MAX_LENGTH = 100;
 
 export function isValidRedirectPath(path: string): boolean {
-  return REDIRECT_PATH_PATTERN.test(path) && !RESERVED_REDIRECT_PATHS.has(path);
+  return path.length <= REDIRECT_PATH_MAX_LENGTH && REDIRECT_PATH_PATTERN.test(path) && !RESERVED_REDIRECT_PATHS.has(path);
 }
 
 export function isValidRedirectTarget(target: string): boolean {

@@ -160,6 +160,12 @@ test('isValidRedirectPath rejects aliases reserved by existing top-level site pa
   assert.equal(isValidRedirectPath('admin'), false);
 });
 
+// The site build turns the alias into a directory name, which file systems cap at 255 bytes.
+test('isValidRedirectPath rejects aliases longer than 100 characters', () => {
+  assert.equal(isValidRedirectPath('a'.repeat(100)), true);
+  assert.equal(isValidRedirectPath('a'.repeat(101)), false);
+});
+
 test('isValidRedirectTarget accepts absolute http(s) URLs', () => {
   assert.equal(isValidRedirectTarget('https://discord.gg/abc123'), true);
   assert.equal(isValidRedirectTarget('http://example.com'), true);
