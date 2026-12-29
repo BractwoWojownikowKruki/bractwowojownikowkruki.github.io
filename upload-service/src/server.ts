@@ -16,7 +16,7 @@ import {
   recordUpload,
 } from './gallery-attribution.ts';
 import { createPeopleSyncTrigger, type PeopleSyncTrigger } from './people-sync.ts';
-import { createGithubClient, isValidRedirectPath, isValidRedirectTarget, type GithubClient } from './github.ts';
+import { createGithubClient, REDIRECT_PATH_MAX_LENGTH, isValidRedirectPath, isValidRedirectTarget, type GithubClient } from './github.ts';
 import { mimeTypesEquivalent, sniffImageMimeType, SNIFF_BYTES } from './imageSniff.ts';
 import { fetchInstagramPosts, fetchFacebookPosts, fetchYouTubeVideos, clearSocialMediaCache } from './social-media.ts';
 import { getFacebookSettings, setFacebookSettings } from './settings.ts';
@@ -2266,12 +2266,16 @@ async function handleAdminCreateRedirect(req: IncomingMessage, res: ServerRespon
   const trimmedTarget = (target ?? '').trim();
   if (!isValidRedirectPath(trimmedPath)) {
     throw new AuthError(
-      'Alias musi się składać z małych liter, cyfr i myślników (np. "discord") i nie może być nazwą zarezerwowaną przez istniejącą stronę.',
+      `Alias musi się składać z małych liter, cyfr i myślników (np. "discord"), mieć najwyżej ${REDIRECT_PATH_MAX_LENGTH} znaków i nie może być nazwą zarezerwowaną przez istniejącą stronę.`,
       400,
     );
   }
   if (!isValidRedirectTarget(trimmedTarget)) {
     throw new AuthError('Docelowy adres musi być pełnym adresem URL zaczynającym się od http:// lub https://.', 400);
+  }
+  const legacyRedirects = await deps.github.listLegacyRedirects();
+  if (legacyRedirects.some(entry => entry.path === trimmedPath)) {
+    throw new AuthError(`Alias "${trimmedPath}" jest już zajęty przez stary adres strony. Wybierz inny.`, 400);
   }
   await executeAuditedExternalMutation(
     deps.firestore,

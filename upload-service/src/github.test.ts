@@ -7,6 +7,7 @@ import {
   buildRedirectsJsonWithout,
   buildUpdatedAlbumsJson,
   buildUpdatedRedirectsJson,
+  createGithubClient,
   fetchRedirectsJson,
   isValidRedirectPath,
   isValidRedirectTarget,
@@ -159,6 +160,12 @@ test('isValidRedirectPath rejects aliases reserved by existing top-level site pa
   assert.equal(isValidRedirectPath('admin'), false);
 });
 
+// The site build turns the alias into a directory name, which file systems cap at 255 bytes.
+test('isValidRedirectPath rejects aliases longer than 100 characters', () => {
+  assert.equal(isValidRedirectPath('a'.repeat(100)), true);
+  assert.equal(isValidRedirectPath('a'.repeat(101)), false);
+});
+
 test('isValidRedirectTarget accepts absolute http(s) URLs', () => {
   assert.equal(isValidRedirectTarget('https://discord.gg/abc123'), true);
   assert.equal(isValidRedirectTarget('http://example.com'), true);
@@ -212,6 +219,20 @@ test('fetchRedirectsJson reads and parses redirects.json from GitHub', async () 
 
   const entries = await fetchRedirectsJson({ token: 't', repo: 'r/r' }, fetchImpl);
   assert.deepEqual(entries, [{ path: 'discord', target: 'https://discord.gg/abc123' }]);
+});
+
+test('createGithubClient reads the legacy addresses from legacy-redirects.json', async t => {
+  const calls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    calls.push(url);
+    return jsonResponse(200, {
+      content: Buffer.from(JSON.stringify([{ path: 'emeryci', target: '/wojownicy/emeryci/' }])).toString('base64'),
+      sha: 'sha-1',
+    });
+  });
+  const entries = await createGithubClient({ token: 't', repo: 'r/r' }).listLegacyRedirects();
+  assert.deepEqual(entries, [{ path: 'emeryci', target: '/wojownicy/emeryci/' }]);
+  assert.deepEqual(calls, ['https://api.github.com/repos/r/r/contents/legacy-redirects.json?ref=main']);
 });
 
 test('appendRedirectToMain succeeds on the first attempt when nothing else has written concurrently', async () => {
