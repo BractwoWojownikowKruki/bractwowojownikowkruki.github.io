@@ -5041,6 +5041,104 @@ test('/upload releases its reserved duplicate key when the write fails, so a ret
   });
 });
 
+test('/upload accepts a photo again after the copy this server uploaded was deleted', async () => {
+  let nextId = 0;
+  const present = new Set<string>();
+  const deps = makeDeps({
+    drive: makeFakeDrive({
+      // Drive's listing can lag behind an upload; the file's own id is what must be trusted.
+      listFiles: async () => [],
+      folderExists: async id => present.has(id),
+      uploadFileStream: async (_f, _n, _m, stream) => {
+        for await (const _chunk of stream) {
+          // drain
+        }
+        const id = `file-${++nextId}`;
+        present.add(id);
+        return { id };
+      },
+    }),
+  });
+  const folderId = uniqueFolderId();
+  await withServer(deps, async baseUrl => {
+    const token = await issueTestSubmissionToken(deps, folderId);
+    const upload = async () => (await fetch(`${baseUrl}/upload?folderId=${folderId}&fileName=a.jpg&mimeType=image/jpeg`, {
+      method: 'POST', headers: { 'X-Submission-Token': token }, body: VALID_JPEG_BYTES,
+    })).json();
+    assert.deepEqual(await upload(), { ok: true });
+    assert.deepEqual(await upload(), { ok: true, skipped: true });
+    present.delete('file-1');
+    assert.deepEqual(await upload(), { ok: true });
+    assert.deepEqual(await upload(), { ok: true, skipped: true }, 'the new copy is known again');
+  });
+  assert.equal(nextId, 2);
+});
+
+test('/upload remembers every photo when the first uploads to a folder run at the same time', async () => {
+  const names: string[] = [];
+  const listingGates: Array<() => void> = [];
+  let holdListings = true;
+  const deps = makeDeps({
+    drive: makeFakeDrive({
+      listFiles: async () => {
+        if (holdListings) await new Promise<void>(resolve => { listingGates.push(resolve); });
+        return [];
+      },
+      uploadFileStream: async (_f, name, _m, stream) => {
+        for await (const _chunk of stream) {
+          // drain
+        }
+        names.push(name);
+        return { id: `id-${name}` };
+      },
+    }),
+  });
+  const folderId = uniqueFolderId();
+  await withServer(deps, async baseUrl => {
+    const token = await issueTestSubmissionToken(deps, folderId);
+    const upload = async (name: string) => (await fetch(`${baseUrl}/upload?folderId=${folderId}&fileName=${name}&mimeType=image/jpeg`, {
+      method: 'POST', headers: { 'X-Submission-Token': token }, body: VALID_JPEG_BYTES,
+    })).json();
+    const firstUploads = Promise.all([upload('a.jpg'), upload('b.jpg')]);
+    while (listingGates.length < 2) await new Promise(resolve => setTimeout(resolve, 1));
+    holdListings = false;
+    listingGates.forEach(open => open());
+    assert.deepEqual(await firstUploads, [{ ok: true }, { ok: true }]);
+    assert.deepEqual(await upload('a.jpg'), { ok: true, skipped: true });
+    assert.deepEqual(await upload('b.jpg'), { ok: true, skipped: true });
+  });
+  assert.deepEqual(names.sort(), ['a.jpg', 'b.jpg']);
+});
+
+test('/upload accepts a photo again after a copy it had only seen in the folder listing was deleted', async () => {
+  let files = [{ name: 'a.jpg', size: VALID_JPEG_BYTES.length }];
+  let uploads = 0;
+  const deps = makeDeps({
+    drive: makeFakeDrive({
+      listFiles: async () => files,
+      uploadFileStream: async (_f, _n, _m, stream) => {
+        for await (const _chunk of stream) {
+          // drain
+        }
+        uploads++;
+        return { id: 'fake-uploaded-file-id' };
+      },
+    }),
+  });
+  const folderId = uniqueFolderId();
+  await withServer(deps, async baseUrl => {
+    const token = await issueTestSubmissionToken(deps, folderId);
+    const upload = async () => (await fetch(`${baseUrl}/upload?folderId=${folderId}&fileName=a.jpg&mimeType=image/jpeg`, {
+      method: 'POST', headers: { 'X-Submission-Token': token }, body: VALID_JPEG_BYTES,
+    })).json();
+    assert.deepEqual(await upload(), { ok: true, skipped: true });
+    assert.deepEqual(await upload(), { ok: true, skipped: true });
+    files = [];
+    assert.deepEqual(await upload(), { ok: true });
+  });
+  assert.equal(uploads, 1);
+});
+
 test('/upload does not skip a same-named, same-sized file whose original last-modified time differs', async () => {
   let uploadFileStreamCalled = false;
   const deps = makeDeps({
@@ -12012,6 +12110,7 @@ test('PUT /equipment/photos/main moves a photo to the front; DELETE removes it a
 });
 
 test('GET /equipment-avatars is public and lists only the main photo of items that have one', async () => {
+  resetRateLimitForTests();
   const { storage } = makeFakePhotoStorage();
   let syncRequests = 0;
   const deps = makeDeps({
@@ -12031,6 +12130,30 @@ test('GET /equipment-avatars is public and lists only the main photo of items th
   });
   assert.equal(syncRequests, 2, 'every photo change asks for a static refresh');
 });
+
+test('GET /equipment-avatars is rate limited per address', async () => {
+  resetRateLimitForTests();
+  await withServer(makeDeps({ firestore: makeEquipmentFirestore() }), async baseUrl => {
+    for (let i = 0; i < 30; i++) {
+      assert.equal((await fetch(`${baseUrl}/equipment-avatars`)).status, 200);
+    }
+    assert.equal((await fetch(`${baseUrl}/equipment-avatars`)).status, 429);
+  });
+  resetRateLimitForTests();
+});
+
+for (const [label, body] of [
+  ['null', 'null'], ['an array', '[]'], ['a number', '42'], ['a string', '"tekst"'],
+  ['malformed JSON', '{"a":'], ['an empty body', ''],
+] as const) {
+  test(`a request whose JSON body is ${label} gets 400`, async () => {
+    await withServer(makeDeps(), async baseUrl => {
+      const res = await fetch(`${baseUrl}/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+      assert.equal(res.status, 400);
+      assert.deepEqual(await res.json(), { error: 'Nieprawidłowa treść żądania.' });
+    });
+  });
+}
 
 test('PUT /equipment keeps existing photos and DELETE /equipment removes their objects', async () => {
   const { storage, objects } = makeFakePhotoStorage();

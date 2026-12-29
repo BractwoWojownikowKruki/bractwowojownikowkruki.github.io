@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { IncomingMessage } from 'node:http';
-import { getClientIp, isRateLimited, resetRateLimitForTests } from './rate-limit.ts';
+import { getClientIp, getRateLimitEntryCountForTests, isRateLimited, resetRateLimitForTests } from './rate-limit.ts';
 
 function makeReq(headers: Record<string, string | string[] | undefined>, remoteAddress?: string): IncomingMessage {
   return { headers, socket: { remoteAddress } } as unknown as IncomingMessage;
@@ -83,4 +83,16 @@ test('getClientIp falls back to the socket address when the header\'s last entry
   assert.equal(getClientIp(makeReq({ 'x-forwarded-for': '46.112.2.10, ' }, '127.0.0.1')), '127.0.0.1');
   assert.equal(getClientIp(makeReq({ 'x-forwarded-for': ',,' }, '127.0.0.1')), '127.0.0.1');
   assert.equal(getClientIp(makeReq({ 'x-forwarded-for': '   ' }, '127.0.0.1')), '127.0.0.1');
+});
+
+test('isRateLimited forgets addresses whose window has elapsed', () => {
+  resetRateLimitForTests();
+  isRateLimited('1.1.1.1', 1000);
+  isRateLimited('2.2.2.2', 2000);
+  isRateLimited('3.3.3.3', 30_000);
+  isRateLimited('1.1.1.1', 61_000); // opens a second window, so 1.1.1.1 is now the most recent
+  isRateLimited('4.4.4.4', 62_000);
+  assert.equal(getRateLimitEntryCountForTests(), 3, 'only 2.2.2.2 has expired');
+  isRateLimited('5.5.5.5', 200_000);
+  assert.equal(getRateLimitEntryCountForTests(), 1);
 });
