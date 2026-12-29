@@ -433,6 +433,9 @@ async function executeDeclaredAuditedMutation<T, Actions extends readonly AuditA
 // own upload concurrency as if that were an enforceable boundary, which it wasn't: nothing
 // stops a valid caller from issuing far more concurrent requests directly.
 const activeSubmissionCounts = new Map<string, number>();
+// The files (fileKeyFor keys) that were part of the listing a folder's counter started from - see
+// releaseSlotOfMissingFile.
+const countedListingKeys = new Map<string, Set<string>>();
 // Keyed by plain folderId for reserveUploadSlot's own lock, and by a more specific
 // `dup:<folderId>:<name>:<size>:<mtime>` key for the per-file dedupe lock further below - an
 // unbounded key space (one entry per photo ever uploaded, for the lifetime of a long-lived Cloud
@@ -474,8 +477,9 @@ async function reserveUploadSlot(
   return withFolderLock(folderId, async () => {
     let current = activeSubmissionCounts.get(folderId);
     if (current === undefined) {
-      const existing = await drive.listFiles(folderId);
-      current = existing.length;
+      const existingKeys = await listFolderFileKeys(drive, folderId);
+      current = existingKeys.length;
+      countedListingKeys.set(folderId, new Set(existingKeys));
     }
     if (current >= maxFilesPerSubmission) {
       activeSubmissionCounts.set(folderId, current);
@@ -492,6 +496,15 @@ function releaseUploadSlot(folderId: string): void {
   const current = activeSubmissionCounts.get(folderId);
   if (current !== undefined && current > 0) {
     activeSubmissionCounts.set(folderId, current - 1);
+  }
+}
+
+// Releases the slot of a file that has since been deleted or moved out of the folder, so it can be
+// added again even when the folder was full. A file uploaded by this instance always holds a slot;
+// one only seen in a listing holds a slot only if the counter started from a listing that had it.
+function releaseSlotOfMissingFile(folderId: string, key: string, uploadedId: string | null): void {
+  if (uploadedId !== null || countedListingKeys.get(folderId)?.delete(key)) {
+    releaseUploadSlot(folderId);
   }
 }
 
@@ -541,9 +554,11 @@ async function listFolderFileKeys(drive: DriveClient, folderId: string): Promise
 
 // A file uploaded by this instance is looked up by id (folderExists works for any Drive item),
 // because a listing made right after an upload may not include it yet - a quick retry of the same
-// upload would then add a second copy.
+// upload would then add a second copy. A file renamed in Drive still counts as present.
 async function isKnownFileStillInDrive(drive: DriveClient, folderId: string, key: string, uploadedId: string | null): Promise<boolean> {
-  if (uploadedId !== null) return drive.folderExists(uploadedId);
+  if (uploadedId !== null) {
+    return (await drive.folderExists(uploadedId)) && (await drive.getFolderParentId(uploadedId)) === folderId;
+  }
   return (await listFolderFileKeys(drive, folderId)).includes(key);
 }
 
@@ -5748,10 +5763,10 @@ async function handleUpload(req: IncomingMessage, res: ServerResponse, url: URL,
       if (!known) {
         const existingKeys = await listFolderFileKeys(deps.drive, folderId as string);
         // Another file's upload may have created the folder's map while the listing was loading.
-        known = folderKnownFileKeys.get(folderId as string);
-        if (!known) {
-          known = new Map(existingKeys.map(existingKey => [existingKey, null]));
-          folderKnownFileKeys.set(folderId as string, known);
+        known = folderKnownFileKeys.get(folderId as string) ?? new Map<string, string | null>();
+        folderKnownFileKeys.set(folderId as string, known);
+        for (const existingKey of existingKeys) {
+          if (!known.has(existingKey)) known.set(existingKey, null);
         }
         if (existingKeys.includes(key)) return null;
       }
@@ -5759,6 +5774,7 @@ async function handleUpload(req: IncomingMessage, res: ServerResponse, url: URL,
       if (uploadedId !== undefined) {
         if (await isKnownFileStillInDrive(deps.drive, folderId as string, key, uploadedId)) return null;
         known.delete(key);
+        releaseSlotOfMissingFile(folderId as string, key, uploadedId);
       }
       const uploadResult = await uploadAudited();
       known.set(key, uploadResult.id);
