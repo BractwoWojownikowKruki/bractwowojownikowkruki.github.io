@@ -4900,6 +4900,45 @@ test('/upload sanitizes a metadata-shadowing or main-photo-mimicking filename be
   }
 });
 
+// The query string is decoded once, by URLSearchParams - a "%" that is part of the name is data.
+for (const route of ['/upload', '/admin/people/photo', '/wojownicy-upload/photo', '/membership/photo']) {
+  for (const originalName of ['100%.jpg', 'urlop%20lato.jpg']) {
+    test(`POST ${route} stores the file name ${originalName} unchanged`, async () => {
+      let storedName: string | undefined;
+      const upload: Partial<DriveClient> = {
+        uploadFileStream: async (_folderId, name, _mimeType, stream) => {
+          storedName = name;
+          for await (const _chunk of stream) {
+            // drain
+          }
+          return { id: 'fake-uploaded-file-id' };
+        },
+      };
+      const firestore = createInMemoryFirestoreClient();
+      const isAdminRoute = route === '/admin/people/photo';
+      const folderId = isAdminRoute ? 'person-1' : uniqueFolderId();
+      seedApplicant(firestore, 'pending', folderId);
+      const deps = makeDeps({
+        firestore,
+        drive: isAdminRoute ? makePersonTreeDrive(upload) : makeFakeDrive({ listFiles: async () => [], ...upload }),
+        authenticateSessionOnly: async () => fakeSessionClaims({ sub: 'sub-1', email: 'applicant@example.com' }),
+        authenticateWojownicyUpload: async () => fakeSessionClaims({ sub: 'sub-1', email: 'ktos@gmail.com' }),
+      });
+      await withServer(deps, async baseUrl => {
+        const token = await issueTestSubmissionToken(deps, folderId);
+        const query = new URLSearchParams({ folderId, fileName: originalName, mimeType: 'image/jpeg' });
+        const res = await fetch(`${baseUrl}${route}?${query}`, {
+          method: 'POST',
+          headers: { 'X-Submission-Token': token },
+          body: VALID_JPEG_BYTES,
+        });
+        assert.equal(res.status, 200);
+      });
+      assert.equal(storedName, originalName);
+    });
+  }
+}
+
 // KRKG-0108 (batch 4 review): sanitization must not break the pre-existing dedupe guarantee for
 // an ordinary filename it doesn't touch - a second upload of the exact same (name, size, mtime)
 // is still recognized and skipped, exactly as before this batch.
