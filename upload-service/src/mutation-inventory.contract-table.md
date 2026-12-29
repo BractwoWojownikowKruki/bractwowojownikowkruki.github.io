@@ -69,14 +69,14 @@ historical work and do not need to stay synchronized with this contract.
 | PUT `/profile/notifications` | businessWrite — `profile.notifications.updated` | member; Firestore (`notificationPreferences`: e-mail opt-out) | requestAwaited |
 | POST `/profile/notifications/push` | businessWrite — `profile.notifications.updated` | member; Firestore (`notificationPreferences`: push device added) | requestAwaited |
 | DELETE `/profile/notifications/push` | businessWrite — `profile.notifications.updated` | member; Firestore (`notificationPreferences`: push device removed) | requestAwaited |
-| POST `/delete-drive-gallery` | businessWrite — `gallery.deleted` | gallery; Drive | auditedOperationEnvelope |
+| POST `/delete-drive-gallery` | businessWrite — `gallery.deleted` | gallery; Drive, Firestore (`galleryUploads`, `galleryContributors`: removed) | auditedOperationEnvelope |
 | POST `/start` | businessWrite — `gallery.created` | gallery; Drive folder/public share; provisional key then final gallery folder key | auditedOperationEnvelope |
 | POST `/register` | businessWrite — `gallery.registered` | gallery; GitHub | auditedOperationEnvelope |
 | POST `/unregister` | businessWrite — `gallery.unregistered` | gallery; GitHub | auditedOperationEnvelope |
-| POST `/upload` | businessWrite — `gallery.photo.added` | gallery; Drive file and allowed attribution metadata | auditedOperationEnvelope |
-| POST `/finalize` | businessWrite — `gallery.finalized` | gallery; Drive manifest | auditedOperationEnvelope |
+| POST `/upload` | businessWrite — `gallery.photo.added` | gallery; Drive file, Firestore (`galleryUploads`: who added the photo) | auditedOperationEnvelope |
+| POST `/finalize` | businessWrite — `gallery.finalized` | gallery; Drive manifest, Firestore (`galleryContributors`) | auditedOperationEnvelope |
 | POST `/gallery-photos/start` | transientNoBusinessWrite — verifies an existing gallery and issues only an expiring submission token | no business record | n/a |
-| POST `/gallery-photos/finalize` | businessWrite — `gallery.photo.contribution.finalized` | gallery; Drive manifest/public share | auditedOperationEnvelope |
+| POST `/gallery-photos/finalize` | businessWrite — `gallery.photo.contribution.finalized` | gallery; Drive manifest/public share, Firestore (`galleryContributors`) | auditedOperationEnvelope |
 | POST/DELETE `/files` | businessWrite — `file.added` / `file.deleted` | file; Firestore | requestAwaited |
 | POST/PUT/DELETE `/equipment` | businessWrite — `equipment.added` / `equipment.updated` / `equipment.deleted` | equipment; Firestore | requestAwaited |
 | POST/DELETE `/equipment/photos` | businessWrite — `equipment.updated` | equipment; Cloud Storage photo object plus Firestore photo list | requestAwaited |

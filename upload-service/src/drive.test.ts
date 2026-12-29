@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildMultipartParts, escapeDriveQueryValue, resizeThumbnailUrl, sanitizeFolderName } from './drive.ts';
+import { buildMultipartParts, escapeDriveQueryValue, resizeThumbnailUrl, sanitizeFolderName, writeManifest } from './drive.ts';
 
 test('sanitizeFolderName strips characters Drive folder names can carry but that read oddly', () => {
   assert.equal(sanitizeFolderName('2026-08-09 Wolin/Kruki'), '2026-08-09 WolinKruki');
@@ -37,4 +37,16 @@ test('escapeDriveQueryValue escapes single quotes and backslashes (backslash fir
   assert.equal(escapeDriveQueryValue("x' or name contains '"), "x\\' or name contains \\'");
   assert.equal(escapeDriveQueryValue('a\\b'), 'a\\\\b');
   assert.equal(escapeDriveQueryValue("\\'"), "\\\\\\'");
+});
+
+test('writeManifest writes only the gallery name and date, whatever else the object carries', async t => {
+  const bodies: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, options: RequestInit = {}) => {
+    if (options.method === 'PATCH') bodies.push(String(options.body));
+    if (url.includes('/token')) return Response.json({ access_token: 'token', expires_in: 3600 });
+    return Response.json({ files: [{ id: 'manifest-1' }] });
+  });
+  const manifest = { name: 'Wolin', date: '2026-08-09', contributors: ['alice@gmail.com'] };
+  await writeManifest({ clientId: 'id', clientSecret: 'secret', refreshToken: 'refresh' }, 'folder-1', manifest);
+  assert.deepEqual(bodies.map(body => JSON.parse(body)), [{ name: 'Wolin', date: '2026-08-09' }]);
 });

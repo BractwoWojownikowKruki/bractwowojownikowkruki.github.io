@@ -356,7 +356,12 @@ export const MANIFEST_FILE_NAME = '.gallery.json';
 export interface GalleryManifest {
   name?: string;
   date: string;
-  contributors: string[];
+}
+
+// Manifests written by earlier versions also list contributors; gallery-attribution.ts is where
+// they are stored now.
+export interface StoredGalleryManifest extends GalleryManifest {
+  contributors?: string[];
 }
 
 async function findManifestFileId(accessToken: string, folderId: string): Promise<string | null> {
@@ -372,12 +377,13 @@ async function findManifestFileId(accessToken: string, folderId: string): Promis
 }
 
 // Idempotent: updates the folder's existing manifest file if one is already present (e.g. a
-// retried /finalize call, or a future "add more photos" flow revising contributors/date),
+// retried /finalize call, or adding more photos to an existing gallery),
 // otherwise creates it - so a gallery folder always has at most one manifest for the discovery
 // endpoint to read.
 export async function writeManifest(deps: DriveDeps, folderId: string, manifest: GalleryManifest): Promise<void> {
   const accessToken = await getAccessToken(deps.clientId, deps.clientSecret, deps.refreshToken);
-  const content = JSON.stringify(manifest, null, 2);
+  // Fields are named one by one so that nothing else a caller's object carries is written.
+  const content = JSON.stringify({ name: manifest.name, date: manifest.date }, null, 2);
   const existingId = await findManifestFileId(accessToken, folderId);
   if (existingId) {
     const res = await fetch(`${DRIVE_UPLOAD_API}/drive/v3/files/${existingId}?uploadType=media`, {
@@ -401,7 +407,7 @@ export async function writeManifest(deps: DriveDeps, folderId: string, manifest:
   }
 }
 
-export async function readManifest(deps: DriveDeps, folderId: string): Promise<GalleryManifest | null> {
+export async function readManifest(deps: DriveDeps, folderId: string): Promise<StoredGalleryManifest | null> {
   const accessToken = await getAccessToken(deps.clientId, deps.clientSecret, deps.refreshToken);
   const fileId = await findManifestFileId(accessToken, folderId);
   if (!fileId) return null;
@@ -412,7 +418,7 @@ export async function readManifest(deps: DriveDeps, folderId: string): Promise<G
     throw new Error(`Nie udało się odczytać manifestu galerii z Drive: HTTP ${res.status}`);
   }
   try {
-    return JSON.parse(await res.text()) as GalleryManifest;
+    return JSON.parse(await res.text()) as StoredGalleryManifest;
   } catch {
     // A manifest that fails to parse is treated the same as a missing one - the discovery
     // endpoint falls back to the folder's own name/modified time rather than erroring out.
@@ -629,7 +635,7 @@ export interface DriveClient {
   moveFolder(folderId: string, newParentId: string): Promise<{ name: string }>;
   moveFile(fileId: string, newParentFolderId: string): Promise<{ previousFolderId?: string }>;
   writeManifest(folderId: string, manifest: GalleryManifest): Promise<void>;
-  readManifest(folderId: string): Promise<GalleryManifest | null>;
+  readManifest(folderId: string): Promise<StoredGalleryManifest | null>;
   listGalleryFolders(rootFolderId: string): Promise<DriveFolderInfo[]>;
   getCoverThumbnail(folderId: string): Promise<string | null>;
   findFolderByName(parentFolderId: string, name: string): Promise<string | null>;

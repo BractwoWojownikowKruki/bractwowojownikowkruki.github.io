@@ -19,7 +19,7 @@ import {
 import { issueSessionToken, verifySessionToken, type SessionClaims, type SessionSigningKey } from './session.ts';
 import type { SheetAllowlist } from './allowlist.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { DriveClient, DriveFileInfo } from './drive.ts';
+import type { DriveClient, DriveFileInfo, StoredGalleryManifest } from './drive.ts';
 import type { GithubClient } from './github.ts';
 import { invalidateAboutUsCache, resetAboutUsBootstrapForTests } from './about-us.ts';
 import { resetSettingsBootstrapForTests } from './settings.ts';
@@ -5247,9 +5247,9 @@ test('/finalize rejects an invalid date or name without writing a manifest', asy
   }
 });
 
-test('/finalize writes a gallery manifest with name, date, and the uploader as contributor before publishing', async () => {
+test('/finalize writes a gallery manifest with only name and date, and stores the uploader as contributor', async () => {
   let writtenFolderId: string | null = null;
-  let writtenManifest: { name?: string; date: string; contributors: string[] } | null = null;
+  let writtenManifest: { name?: string; date: string } | null = null;
   const firestore = createInMemoryFirestoreClient();
   const deps = makeDeps({
     firestore,
@@ -5271,8 +5271,9 @@ test('/finalize writes a gallery manifest with name, date, and the uploader as c
     });
     assert.equal(res.status, 200);
     assert.equal(writtenFolderId, folderId);
-    assert.deepEqual(writtenManifest, { name: 'Zlot Wolin', date: '2026-08-09', contributors: ['alice@gmail.com'] });
+    assert.deepEqual(writtenManifest, { name: 'Zlot Wolin', date: '2026-08-09' });
   });
+  assert.deepEqual(await firestore.getDoc('galleryContributors', folderId), { contributors: ['alice@gmail.com'] });
   const [event] = await firestore.listDocs<{ action: string; resource: { key: string }; changes: Array<{ field: string; after: string }> }>('auditEvents');
   assert.equal(event.data.action, 'gallery.finalized');
   assert.equal(event.data.resource.key, `gallery:${folderId}`);
@@ -5334,65 +5335,152 @@ test('/finalize invalidates the /galleries cache so the new gallery shows up imm
   });
 });
 
-test('/upload records who uploaded the file and when', async () => {
-  let writtenTo: string | undefined;
-  let writtenContent: string | undefined;
-  const deps = makeDeps({
-    authenticate: async () => fakeSessionClaims({ sub: 'sub-1', email: 'alice@gmail.com', name: 'Alice', picture: 'https://example.com/a.jpg' }),
-    drive: makeFakeDrive({
-      readTextFile: async () => null,
-      writeTextFile: async (folderId, fileName, content) => {
-        if (fileName === '.uploads.json') {
-          writtenTo = folderId;
-          writtenContent = content;
-        }
-      },
-    }),
+// A gallery folder that remembers its text files and manifest, as Drive does.
+function makeStatefulGalleryDrive(folderId: string, seed: { uploadLog?: string; manifest?: StoredGalleryManifest } = {}) {
+  const written: string[] = [];
+  const textFiles = new Map(seed.uploadLog ? [['.uploads.json', seed.uploadLog]] : []);
+  let manifest: StoredGalleryManifest | null = seed.manifest ?? null;
+  let uploads = 0;
+  const drive = makeFakeDrive({
+    createAlbumFolder: async () => folderId,
+    listGalleryFolders: async () => [{ id: folderId, name: 'Galeria', modifiedTime: '2026-01-01T00:00:00.000Z' }],
+    listFiles: async () => Array.from({ length: uploads }, (_, i) => ({ name: `${i}.jpg`, size: 1 })),
+    uploadFileStream: async (_folderId, name, _mimeType, stream) => {
+      for await (const _chunk of stream) { /* drained as Drive would */ }
+      written.push(name);
+      uploads += 1;
+      return { id: `file-${uploads}` };
+    },
+    readTextFile: async (_folderId, fileName) => textFiles.get(fileName) ?? null,
+    writeTextFile: async (_folderId, fileName, content) => {
+      textFiles.set(fileName, content);
+      written.push(fileName, content);
+    },
+    readManifest: async () => manifest,
+    writeManifest: async (_folderId, next) => {
+      manifest = next;
+      written.push(JSON.stringify(next));
+    },
   });
+  return { drive, written };
+}
+
+const ALICE = { sub: 'sub-1', email: 'alice@gmail.com', name: 'Alice Kruk', picture: 'https://example.com/a.jpg' };
+
+async function postGalleryJson(baseUrl: string, path: string, token: string, body: object): Promise<void> {
+  const res = await fetch(`${baseUrl}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Submission-Token': token },
+    body: JSON.stringify(body),
+  });
+  assert.equal(res.status, 200, path);
+}
+
+async function postGalleryPhoto(baseUrl: string, folderId: string, token: string, fileName: string): Promise<void> {
+  const res = await fetch(`${baseUrl}/upload?folderId=${folderId}&fileName=${fileName}&mimeType=image/jpeg`, {
+    method: 'POST',
+    headers: { 'X-Submission-Token': token },
+    body: VALID_JPEG_BYTES,
+  });
+  assert.equal(res.status, 200, fileName);
+}
+
+test('creating a gallery and adding photos to it keeps every detail about the uploader out of the gallery folder', async () => {
   const folderId = uniqueFolderId();
+  const { drive, written } = makeStatefulGalleryDrive(folderId);
+  const deps = makeDeps({ authenticate: async () => fakeSessionClaims(ALICE), authenticateWithStepUp: async () => fakeSessionClaims(ALICE), drive });
   await withServer(deps, async baseUrl => {
     const token = await issueTestSubmissionToken(deps, folderId);
-    const res = await fetch(`${baseUrl}/upload?folderId=${folderId}&fileName=a.jpg&mimeType=image/jpeg`, {
-      method: 'POST',
-      headers: { 'X-Submission-Token': token },
-      body: VALID_JPEG_BYTES,
-    });
-    assert.equal(res.status, 200);
+    await postGalleryPhoto(baseUrl, folderId, token, 'a.jpg');
+    await postGalleryJson(baseUrl, '/finalize', token, { folderId, name: 'Wolin', date: '2026-08-09' });
+    await postGalleryPhoto(baseUrl, folderId, token, 'b.jpg');
+    await postGalleryJson(baseUrl, '/gallery-photos/finalize', token, { folderId });
+
+    const { uploaders } = await fetch(`${baseUrl}/gallery-photos/uploaders?folderId=${folderId}`).then(r => r.json());
+    assert.deepEqual(
+      uploaders.map((u: { uploadedAt: string }) => ({ ...u, uploadedAt: typeof u.uploadedAt })),
+      ['file-1', 'file-2'].map(fileId => ({ fileId, email: ALICE.email, name: ALICE.name, picture: ALICE.picture, uploadedAt: 'string' })),
+    );
+    const { galleries } = await fetch(`${baseUrl}/galleries`).then(r => r.json());
+    assert.deepEqual([galleries[0].name, galleries[0].date, galleries[0].contributors], ['Wolin', '2026-08-09', [ALICE.email]]);
   });
-  assert.equal(writtenTo, folderId);
-  const log = JSON.parse(writtenContent ?? '[]');
-  assert.equal(log.length, 1);
-  assert.equal(log[0].fileId, 'fake-uploaded-file-id');
-  assert.equal(log[0].email, 'alice@gmail.com');
-  assert.equal(log[0].name, 'Alice');
-  assert.equal(log[0].picture, 'https://example.com/a.jpg');
-  assert.ok(typeof log[0].uploadedAt === 'string' && log[0].uploadedAt.length > 0);
+  assert.ok(written.length >= 4, 'the flow wrote photos and manifests to the folder');
+  for (const detail of [ALICE.email, ALICE.name, ALICE.picture]) {
+    assert.ok(!written.join('\n').includes(detail), `${detail} was written to the gallery folder`);
+  }
 });
 
-test('/upload appends to an existing upload log instead of overwriting it', async () => {
-  let writtenContent: string | undefined;
-  const existingEntry = { fileId: 'old-file', email: 'bob@gmail.com', uploadedAt: '2026-01-01T00:00:00.000Z' };
-  const deps = makeDeps({
-    drive: makeFakeDrive({
-      readTextFile: async () => JSON.stringify([existingEntry]),
-      writeTextFile: async (_folderId, fileName, content) => {
-        if (fileName === '.uploads.json') writtenContent = content;
-      },
-    }),
-  });
+test('a gallery with an older upload log and manifest keeps its uploaders and contributors after new photos are added', async () => {
   const folderId = uniqueFolderId();
-  await withServer(deps, async baseUrl => {
-    const token = await issueTestSubmissionToken(deps, folderId);
-    await fetch(`${baseUrl}/upload?folderId=${folderId}&fileName=a.jpg&mimeType=image/jpeg`, {
-      method: 'POST',
-      headers: { 'X-Submission-Token': token },
-      body: VALID_JPEG_BYTES,
-    });
+  const oldEntry = { fileId: 'old-file', email: 'bob@gmail.com', uploadedAt: '2026-01-01T00:00:00.000Z' };
+  const { drive, written } = makeStatefulGalleryDrive(folderId, {
+    uploadLog: JSON.stringify([oldEntry]),
+    manifest: { name: 'Wolin', date: '2026-01-01', contributors: ['bob@gmail.com'] },
   });
-  const log = JSON.parse(writtenContent ?? '[]');
-  assert.equal(log.length, 2);
-  assert.deepEqual(log[0], existingEntry);
-  assert.equal(log[1].fileId, 'fake-uploaded-file-id');
+  const deps = makeDeps({ authenticate: async () => fakeSessionClaims(ALICE), drive });
+  await withServer(deps, async baseUrl => {
+    const before = await fetch(`${baseUrl}/galleries`).then(r => r.json());
+    assert.deepEqual(before.galleries[0].contributors, ['bob@gmail.com']);
+
+    const token = await issueTestSubmissionToken(deps, folderId);
+    await postGalleryPhoto(baseUrl, folderId, token, 'a.jpg');
+    await postGalleryJson(baseUrl, '/gallery-photos/finalize', token, { folderId });
+
+    const { uploaders } = await fetch(`${baseUrl}/gallery-photos/uploaders?folderId=${folderId}`).then(r => r.json());
+    assert.deepEqual(uploaders.map((u: { fileId: string }) => u.fileId), ['old-file', 'file-1']);
+    assert.deepEqual(uploaders[0], oldEntry);
+    const after = await fetch(`${baseUrl}/galleries`).then(r => r.json());
+    assert.deepEqual(after.galleries[0].contributors, ['bob@gmail.com', ALICE.email]);
+  });
+  assert.ok(!written.join('\n').includes('@'), 'the rewritten manifest still lists contributors');
+});
+
+test('/delete-drive-gallery removes what was stored about the gallery\'s uploaders', async () => {
+  const folderId = uniqueFolderId();
+  const firestore = createInMemoryFirestoreClient();
+  for (const id of [folderId, 'other-gallery']) {
+    firestore.seed('galleryUploads', id, { f1: { fileId: 'f1', email: ALICE.email, uploadedAt: '2026-01-01T00:00:00.000Z' } });
+    firestore.seed('galleryContributors', id, { contributors: [ALICE.email] });
+  }
+  const deps = makeDeps({ firestore, drive: makeStatefulGalleryDrive(folderId).drive });
+  await withServer(deps, async baseUrl => {
+    await postGalleryJson(baseUrl, '/delete-drive-gallery', '', { folderId });
+  });
+  for (const collection of ['galleryUploads', 'galleryContributors']) {
+    assert.equal(await firestore.getDoc(collection, folderId), null, collection);
+    assert.notEqual(await firestore.getDoc(collection, 'other-gallery'), null, collection);
+  }
+});
+
+test('/delete-drive-gallery keeps the folder when the stored attribution cannot be removed, so the deletion can be repeated', async () => {
+  const folderId = uniqueFolderId();
+  const firestore = createInMemoryFirestoreClient();
+  firestore.seed('galleryUploads', folderId, { f1: { fileId: 'f1', email: ALICE.email, uploadedAt: '2026-01-01T00:00:00.000Z' } });
+  let failing = true;
+  let folderDeletions = 0;
+  const deps = makeDeps({
+    firestore: {
+      ...firestore,
+      deleteDoc: async (collection, id) => {
+        if (failing && collection === 'galleryUploads') throw new Error('Firestore unavailable');
+        await firestore.deleteDoc(collection, id);
+      },
+    },
+    drive: { ...makeStatefulGalleryDrive(folderId).drive, deleteFolder: async () => { folderDeletions += 1; } },
+  });
+  await withServer(deps, async baseUrl => {
+    const res = await fetch(`${baseUrl}/delete-drive-gallery`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ folderId }),
+    });
+    assert.equal(res.status, 500);
+    assert.equal(folderDeletions, 0);
+    failing = false;
+    await postGalleryJson(baseUrl, '/delete-drive-gallery', '', { folderId });
+  });
+  assert.equal(folderDeletions, 1);
+  assert.equal(await firestore.getDoc('galleryUploads', folderId), null);
 });
 
 test('POST /gallery-photos/start issues a token for an existing gallery folder', async () => {
@@ -5450,7 +5538,8 @@ test('POST /gallery-photos/finalize adds the uploader to contributors without du
     });
     assert.equal(res.status, 200);
   });
-  assert.deepEqual(writtenManifest, { name: 'Wolin', date: '2026-01-01', contributors: ['bob@gmail.com', 'alice@gmail.com'] });
+  assert.deepEqual(writtenManifest, { name: 'Wolin', date: '2026-01-01' });
+  assert.deepEqual(await firestore.getDoc('galleryContributors', folderId), { contributors: ['bob@gmail.com', 'alice@gmail.com'] });
   const [event] = await firestore.listDocs<{ action: string; resource: { key: string } }>('auditEvents');
   assert.equal(event.data.action, 'gallery.photo.contribution.finalized');
   assert.equal(event.data.resource.key, `gallery:${folderId}`);
@@ -5479,8 +5568,10 @@ test('POST /gallery-photos/finalize re-asserts public sharing, healing a gallery
 });
 
 test('POST /gallery-photos/finalize adds a new contributor when the gallery has no manifest yet', async () => {
-  let writtenManifest: { name?: string; date: string; contributors: string[] } | undefined;
+  let writtenManifest: { name?: string; date: string } | undefined;
+  const firestore = createInMemoryFirestoreClient();
   const deps = makeDeps({
+    firestore,
     authenticate: async () => fakeSessionClaims({ sub: 'sub-1', email: 'alice@gmail.com' }),
     drive: makeFakeDrive({
       readManifest: async () => null,
@@ -5498,7 +5589,7 @@ test('POST /gallery-photos/finalize adds a new contributor when the gallery has 
       body: JSON.stringify({ folderId }),
     });
   });
-  assert.deepEqual(writtenManifest?.contributors, ['alice@gmail.com']);
+  assert.deepEqual(await firestore.getDoc('galleryContributors', folderId), { contributors: ['alice@gmail.com'] });
   assert.equal(writtenManifest?.name, undefined);
 });
 
