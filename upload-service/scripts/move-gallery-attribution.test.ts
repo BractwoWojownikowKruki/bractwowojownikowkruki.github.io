@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createInMemoryFirestoreClient } from '../src/firestore.ts';
 import { listUploads, listContributorsByGallery } from '../src/gallery-attribution.ts';
 import type { DriveClient } from '../src/drive.ts';
-import { createAttributionDrive, moveGalleryAttribution, parseMode, type AttributionDrive, type GalleryFolder } from './move-gallery-attribution.ts';
+import { createAttributionDrive, moveGalleryAttribution, parseMode, MoveProblem, type AttributionDrive, type GalleryFolder } from './move-gallery-attribution.ts';
 
 const ROOT = 'galleries-root';
 const LOG = '.uploads.json';
@@ -21,8 +21,11 @@ function makeDrive() {
     if (!file) throw new Error('Drive: GET HTTP 404');
     return file;
   };
+  const list = () => [...files.values()].map(({ id, name, folderId, trashed }) => ({ id, name, folderId, trashed }));
   const drive: AttributionDrive = {
-    listAttributionFiles: async () => [...files.values()].map(({ id, name, folderId, trashed }) => ({ id, name, folderId, trashed })),
+    listAttributionFiles: async () => list(),
+    listAttributionFilesIn: async folderId => list().filter(file => file.folderId === folderId),
+    exists: async id => files.has(id),
     getFolder: async id => folders.get(id)!,
     readFile: async id => find(id).revisions.at(-1)!,
     countRevisions: async id => find(id).revisions.length,
@@ -87,7 +90,7 @@ test('--copy then --delete keeps uploaders, contributors, name and date, and lea
 
   const deleted = await moveGalleryAttribution(fake.drive, firestore, ROOT, 'delete');
   assert.deepEqual([deleted.galleries[0].oldFiles, deleted.galleries[0].problem], [0, undefined]);
-  assert.deepEqual(fake.changes, ['create new-1', 'delete manifest', 'delete log']);
+  assert.deepEqual(fake.changes, ['create new-1', 'delete log', 'delete manifest']);
   assert.ok(!fake.everything().includes('@'));
   assert.deepEqual(JSON.parse(await fake.drive.readFile('new-1')), { name: 'Wolin', date: '2026-01-01' });
 
@@ -114,7 +117,7 @@ test('--delete finishes a run that stopped after the new manifest was created', 
   const fake = makeOldGallery();
   const firestore = createInMemoryFirestoreClient();
   await moveGalleryAttribution(fake.drive, firestore, ROOT, 'copy');
-  const failing = { ...fake.drive, deletePermanently: async () => { throw new Error('Drive: DELETE HTTP 500'); } };
+  const failing = { ...fake.drive, deletePermanently: async () => { throw new MoveProblem('Drive: DELETE HTTP 500'); } };
   const stopped = await moveGalleryAttribution(failing, firestore, ROOT, 'delete');
   assert.match(stopped.galleries[0].problem!, /500/);
   assert.equal(stopped.galleries[0].oldFiles, 2);
@@ -124,20 +127,75 @@ test('--delete finishes a run that stopped after the new manifest was created', 
   assert.deepEqual([...fake.files.keys()], ['new-1'], 'the manifest from the first run is reused');
 });
 
-test('--delete keeps the old files when the gallery changes during the run', async () => {
+for (const [what, change] of Object.entries<(files: Map<string, FakeFile>) => void>({
+  'a manifest is rewritten': files => files.get('manifest')!.revisions.push(JSON.stringify({ name: 'Wolin 2', date: '2026-01-01' })),
+  'an upload log gains an entry': files => files.get('log')!.revisions.push(JSON.stringify([bob, eve, { ...eve, fileId: 'p9' }])),
+  'a file is moved to another folder': files => { files.get('log')!.folderId = 'elsewhere'; },
+  'a file is trashed': files => { files.get('log')!.trashed = true; },
+})) {
+  for (const retry of [false, true]) {
+    test(`--delete keeps the old files when ${what} during ${retry ? 'a repeated' : 'the first'} run`, async () => {
+      const fake = makeOldGallery();
+      const firestore = createInMemoryFirestoreClient();
+      await moveGalleryAttribution(fake.drive, firestore, ROOT, 'copy');
+      if (retry) fake.file('created-before', 'wolin', MANIFEST, JSON.stringify({ name: 'Wolin', date: '2026-01-01' }, null, 2));
+      const before = [...fake.files.keys()];
+      const changing: AttributionDrive = {
+        ...fake.drive,
+        listAttributionFilesIn: async folderId => {
+          change(fake.files);
+          return fake.drive.listAttributionFilesIn(folderId);
+        },
+      };
+      const { galleries } = await moveGalleryAttribution(changing, firestore, ROOT, 'delete');
+      assert.match(galleries[0].problem!, /uruchom ponownie/);
+      assert.deepEqual([...fake.files.keys()], before);
+    });
+  }
+}
+
+test('--delete finishes an interrupted run for a manifest without a date, although the folder date moved on', async () => {
+  const fake = makeDrive();
+  fake.folder('g');
+  fake.file('m', 'g', MANIFEST, { name: 'G', contributors: [] });
+  const firestore = createInMemoryFirestoreClient();
+  const failing = { ...fake.drive, deletePermanently: async () => { throw new MoveProblem('Drive: DELETE HTTP 500'); } };
+  await moveGalleryAttribution(failing, firestore, ROOT, 'delete');
+  fake.folder('g', { modifiedTime: '2026-12-31T00:00:00.000Z' });
+  const { galleries } = await moveGalleryAttribution(fake.drive, firestore, ROOT, 'delete');
+  assert.equal(galleries[0].problem, undefined);
+  assert.deepEqual([...fake.files.keys()], ['new-1']);
+  assert.deepEqual(JSON.parse(await fake.drive.readFile('new-1')), { name: 'G', date: '2026-02-02T00:00:00.000Z' });
+});
+
+test('--delete leaves exactly one manifest when a gallery has several identical ones', async () => {
+  const fake = makeDrive();
+  fake.folder('g');
+  fake.file('m1', 'g', MANIFEST, { name: 'G', date: '2026-01-01' });
+  fake.file('m2', 'g', MANIFEST, { name: 'G', date: '2026-01-01' });
+  const { galleries } = await moveGalleryAttribution(fake.drive, createInMemoryFirestoreClient(), ROOT, 'delete');
+  assert.deepEqual([galleries[0].oldFiles, galleries[0].problem], [0, undefined]);
+  assert.deepEqual([...fake.files.keys()], ['m1']);
+});
+
+test('--delete reports a file that is still there after its deletion', async () => {
   const fake = makeOldGallery();
   const firestore = createInMemoryFirestoreClient();
   await moveGalleryAttribution(fake.drive, firestore, ROOT, 'copy');
-  const changing: AttributionDrive = {
-    ...fake.drive,
-    createManifest: async (folderId, content) => {
-      fake.files.get('manifest')!.revisions.push(JSON.stringify({ name: 'Wolin 2', date: '2026-01-01' }));
-      return fake.drive.createManifest(folderId, content);
-    },
-  };
-  const { galleries } = await moveGalleryAttribution(changing, firestore, ROOT, 'delete');
-  assert.match(galleries[0].problem!, /uruchom ponownie/);
-  assert.deepEqual([...fake.files.keys()], ['log', 'manifest']);
+  const { galleries } = await moveGalleryAttribution({ ...fake.drive, deletePermanently: async () => {} }, firestore, ROOT, 'delete');
+  assert.match(galleries[0].problem!, /nadal istnieje/);
+  assert.equal(galleries[0].oldFiles, 2);
+});
+
+test('a problem never quotes what a file contains', async () => {
+  const fake = makeDrive();
+  for (const [id, name] of [['a', LOG], ['b', MANIFEST]]) {
+    fake.folder(id);
+    fake.file(`file-${id}`, id, name, 'bob@example.test');
+  }
+  const report = await moveGalleryAttribution(fake.drive, createInMemoryFirestoreClient(), ROOT, 'list');
+  assert.equal(report.galleries.filter(g => g.problem).length, 2);
+  assert.ok(!JSON.stringify(report).includes('bob'));
 });
 
 test('a gallery without a manifest keeps the date it shows today', async () => {
@@ -183,6 +241,7 @@ test('the Drive adapter reads every page, includes the trash, and deletes instea
     if (url.hostname === 'oauth2.googleapis.com') return Response.json({ access_token: 'token', expires_in: 3600 });
     calls.push(`${init.method ?? 'GET'} ${url.pathname}`);
     if (init.method === 'DELETE') return new Response(null, { status: 204 });
+    if (url.pathname.endsWith('/a')) return new Response(null, { status: 404 });
     if (url.pathname.endsWith('/revisions')) return Response.json({ revisions: [{ id: '1' }, { id: '2' }] });
     assert.ok(!url.searchParams.get('q')!.includes('trashed'));
     return url.searchParams.get('pageToken')
@@ -197,4 +256,5 @@ test('the Drive adapter reads every page, includes the trash, and deletes instea
   assert.equal(await drive.countRevisions('a'), 2);
   await drive.deletePermanently('a');
   assert.equal(calls.at(-1), 'DELETE /drive/v3/files/a');
+  assert.equal(await drive.exists('a'), false);
 });

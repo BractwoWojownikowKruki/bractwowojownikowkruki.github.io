@@ -6,7 +6,7 @@ import {
   type ContributorsDoc,
   type UploadAttribution,
 } from '../src/gallery-attribution.ts';
-import { MANIFEST_FILE_NAME, buildMultipartParts, getAccessToken, type DriveDeps, type StoredGalleryManifest } from '../src/drive.ts';
+import { MANIFEST_FILE_NAME, buildMultipartParts, escapeDriveQueryValue, getAccessToken, type DriveDeps, type StoredGalleryManifest } from '../src/drive.ts';
 import { createFirestoreClient, type FirestoreLikeClient } from '../src/firestore.ts';
 
 /**
@@ -20,14 +20,19 @@ import { createFirestoreClient, type FirestoreLikeClient } from '../src/firestor
  *                                                          hold only a name and a date, and PERMANENTLY
  *                                                          deletes the old files and their revisions
  *
- * --delete checks first that Firestore has every entry, and leaves a gallery alone if it does not.
- * Photos are never touched. Run it when nobody is adding photos.
+ * --delete checks first that Firestore has every entry, reads the gallery again right before deleting,
+ * and leaves it alone if anything is missing or has changed. Drive has no locks, so a change in the
+ * moment between that check and the deletion cannot be detected: run it when nobody is adding photos
+ * or editing the folders by hand. Photos are never touched.
  *
  * Needs DRIVE_CLIENT_ID, DRIVE_CLIENT_SECRET, DRIVE_REFRESH_TOKEN and DRIVE_PARENT_FOLDER_ID (the
  * service's own values), and Google credentials with access to its Firestore.
  */
 
 export type Mode = 'list' | 'copy' | 'delete';
+
+/** A message that is safe to print: it never quotes what a file contains. */
+export class MoveProblem extends Error {}
 
 export interface AttributionFile {
   id: string;
@@ -46,7 +51,11 @@ export interface GalleryFolder {
 export interface AttributionDrive {
   /** Every manifest and upload log the service has ever created, in the trash as well. */
   listAttributionFiles(): Promise<AttributionFile[]>;
+  /** The same for one folder. */
+  listAttributionFilesIn(folderId: string): Promise<AttributionFile[]>;
   getFolder(folderId: string): Promise<GalleryFolder>;
+  /** False once the file is gone for good; a file in the trash still exists. */
+  exists(fileId: string): Promise<boolean>;
   readFile(fileId: string): Promise<string>;
   countRevisions(fileId: string): Promise<number>;
   createManifest(folderId: string, content: string): Promise<string>;
@@ -73,27 +82,48 @@ export interface MoveReport {
   filesOutsideGalleries: number;
 }
 
-interface Manifest {
-  file: AttributionFile;
+/** A file as it was read, with what is needed to notice that it changed since. */
+interface ReadFile extends AttributionFile {
   content: string;
-  data: StoredGalleryManifest;
-  clean: boolean;
+  revisions: number;
 }
 
-function parseUploadLog(content: string): UploadAttribution[] {
-  const parsed: unknown = JSON.parse(content);
+// JSON.parse quotes the text it cannot read, so its own message must not be printed.
+function parseJson(file: ReadFile): unknown {
+  try {
+    return JSON.parse(file.content);
+  } catch {
+    throw new MoveProblem(`nieczytelny plik ${file.name}`);
+  }
+}
+
+function parseUploadLog(file: ReadFile): UploadAttribution[] {
+  const parsed = parseJson(file);
   if (!Array.isArray(parsed) || !parsed.every(e => typeof e?.fileId === 'string' && e.fileId && typeof e.email === 'string')) {
-    throw new Error(`nieoczekiwana treść ${LEGACY_UPLOAD_LOG_FILE_NAME}`);
+    throw new MoveProblem(`nieoczekiwana treść pliku ${file.name}`);
   }
   return parsed;
 }
 
-function parseManifest(content: string): StoredGalleryManifest {
-  const parsed = JSON.parse(content);
+function parseManifest(file: ReadFile): Partial<StoredGalleryManifest> {
+  const parsed = parseJson(file) as Partial<StoredGalleryManifest> | null;
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Array.isArray(parsed.contributors ?? [])) {
-    throw new Error(`nieoczekiwana treść ${MANIFEST_FILE_NAME}`);
+    throw new MoveProblem(`nieoczekiwana treść pliku ${file.name}`);
   }
   return parsed;
+}
+
+function readAll(drive: AttributionDrive, files: AttributionFile[]): Promise<ReadFile[]> {
+  return Promise.all(files.map(async file => ({
+    ...file,
+    content: await drive.readFile(file.id),
+    revisions: await drive.countRevisions(file.id),
+  })));
+}
+
+function sameFiles(a: ReadFile[], b: ReadFile[]): boolean {
+  const key = (files: ReadFile[]) => JSON.stringify(files.map(f => [f.id, f.name, f.trashed, f.revisions, f.content]).sort());
+  return key(a) === key(b);
 }
 
 function manifestContent(name: string | undefined, date: string): string {
@@ -120,62 +150,67 @@ async function copyToFirestore(firestore: FirestoreLikeClient, folderId: string,
   if (contributors.length) await addContributors(firestore, folderId, contributors);
 }
 
+/** The one value the given manifests agree on; a manifest that lacks it does not count. */
+function agreedValue(values: (string | undefined)[]): string | undefined {
+  const distinct = new Set(values.filter(value => value !== undefined));
+  if (distinct.size > 1) throw new MoveProblem(`kilka różnych plików ${MANIFEST_FILE_NAME}`);
+  return [...distinct][0];
+}
+
 async function processGallery(
   drive: AttributionDrive,
   firestore: FirestoreLikeClient,
   mode: Mode,
   folderId: string,
   folder: GalleryFolder,
-  files: AttributionFile[],
+  listed: AttributionFile[],
   result: GalleryResult,
 ): Promise<void> {
+  const files = await readAll(drive, listed);
   const logs = files.filter(file => file.name === LEGACY_UPLOAD_LOG_FILE_NAME);
-  const entries = new Map<string, UploadAttribution>();
-  for (const log of logs) {
-    for (const entry of parseUploadLog(await drive.readFile(log.id))) entries.set(entry.fileId, entry);
-  }
-  const uploads = [...entries.values()];
+  const uploads = [...new Map(logs.flatMap(parseUploadLog).map(entry => [entry.fileId, entry])).values()];
 
-  const manifests: Manifest[] = [];
-  for (const file of files.filter(f => f.name === MANIFEST_FILE_NAME)) {
-    const content = await drive.readFile(file.id);
-    const data = parseManifest(content);
-    // A manifest rewritten in place keeps its earlier content as revisions.
-    const clean = !file.trashed && data.contributors === undefined && (await drive.countRevisions(file.id)) === 1;
-    manifests.push({ file, content, data, clean });
-  }
+  const manifests = files.filter(file => file.name === MANIFEST_FILE_NAME).map(file => ({ file, data: parseManifest(file) }));
   const contributors = [...new Set(manifests.flatMap(m => m.data.contributors ?? []))];
-  const oldManifests = manifests.filter(m => !m.clean);
-  Object.assign(result, { uploads: uploads.length, contributors: contributors.length, oldFiles: logs.length + oldManifests.length });
+  // A manifest rewritten in place keeps its earlier content as revisions, so only one that was
+  // never rewritten is known to be free of contributors.
+  const clean = manifests.filter(({ file, data }) => !file.trashed && data.contributors === undefined && file.revisions === 1);
+  // Prefer one with a date: that is what a run which stopped halfway has already created.
+  const kept = clean.find(m => m.data.date !== undefined) ?? clean[0];
+  Object.assign(result, { uploads: uploads.length, contributors: contributors.length, oldFiles: files.length - (kept ? 1 : 0) });
 
   if (mode === 'copy') await copyToFirestore(firestore, folderId, uploads, contributors);
   const missing = await findMissing(firestore, folderId, uploads, contributors);
   result.missingUploads = missing.uploads.length;
   result.missingContributors = missing.contributors.length;
-  if (mode === 'copy' && missing.uploads.length + missing.contributors.length > 0) throw new Error('kopia w Firestore jest niepełna');
+  const complete = missing.uploads.length + missing.contributors.length === 0;
+  if (mode === 'copy' && !complete) throw new MoveProblem('kopia w Firestore jest niepełna');
   if (mode !== 'delete' || result.oldFiles === 0) return;
+  if (!complete) throw new MoveProblem('najpierw uruchom z --copy');
 
-  if (missing.uploads.length + missing.contributors.length > 0) throw new Error('najpierw uruchom z --copy');
   const live = manifests.filter(m => !m.file.trashed);
-  const contents = new Set(live.map(m => manifestContent(m.data.name, m.data.date)));
-  if (contents.size > 1) throw new Error(`kilka różnych plików ${MANIFEST_FILE_NAME}`);
+  const name = agreedValue(live.map(m => m.data.name));
+  // Without a date the site shows the folder's modification time, which deleting a file in it may
+  // change, so the date shown today is written down.
+  const content = manifestContent(name, agreedValue(live.map(m => m.data.date)) ?? folder.modifiedTime);
+  const reusable = kept && manifestContent(kept.data.name, kept.data.date ?? '') === content ? kept.file : undefined;
+  const manifestId = reusable?.id ?? (await drive.createManifest(folderId, content));
 
-  if (!live.some(m => m.clean)) {
-    // Without a manifest the site shows the folder's modification time, which deleting a file in it
-    // may change, so the date shown today is written down.
-    const content = manifestContent(live[0]?.data.name, live[0]?.data.date ?? folder.modifiedTime);
-    const newId = await drive.createManifest(folderId, content);
-    let safe = (await drive.readFile(newId)) === content;
-    for (const old of live) safe &&= (await drive.readFile(old.file.id)) === old.content;
-    if (!safe) {
-      await drive.deletePermanently(newId);
-      throw new Error('galeria zmieniła się w trakcie, uruchom ponownie');
-    }
+  const others = files.filter(file => file.id !== manifestId);
+  const now = await readAll(drive, (await drive.listAttributionFilesIn(folderId)).filter(file => file.id !== manifestId));
+  if (!sameFiles(others, now) || (await drive.readFile(manifestId)) !== (reusable?.content ?? content)) {
+    if (!reusable) await drive.deletePermanently(manifestId);
+    throw new MoveProblem('galeria zmieniła się w trakcie, uruchom ponownie');
   }
-  for (const file of [...oldManifests.map(m => m.file), ...logs]) {
+  result.oldFiles = others.length;
+  for (const file of others) {
     await drive.deletePermanently(file.id);
+    if (await drive.exists(file.id)) throw new MoveProblem('dawny plik nadal istnieje po usunięciu');
     result.oldFiles -= 1;
   }
+  const deleted = new Set(others.map(file => file.id));
+  const unexpected = (await drive.listAttributionFilesIn(folderId)).filter(file => file.id !== manifestId && !deleted.has(file.id));
+  if (unexpected.length || !(await drive.exists(manifestId))) throw new MoveProblem(`po usunięciu nie ma dokładnie jednego pliku ${MANIFEST_FILE_NAME}`);
 }
 
 export async function moveGalleryAttribution(
@@ -203,8 +238,9 @@ export async function moveGalleryAttribution(
     try {
       await processGallery(drive, firestore, mode, folderId, folder, files, result);
     } catch (err) {
-      // One gallery's problem must not stop the others.
-      result.problem = err instanceof Error ? err.message : String(err);
+      // One gallery's problem must not stop the others. Only messages written here are shown, as
+      // any other could quote a file or a document.
+      result.problem = err instanceof MoveProblem ? err.message : 'nieoczekiwany błąd';
     }
     report.galleries.push(result);
   }
@@ -213,10 +249,10 @@ export async function moveGalleryAttribution(
 
 export function createAttributionDrive(deps: DriveDeps): AttributionDrive {
   const FILES = 'https://www.googleapis.com/drive/v3/files';
-  async function call(url: string, init: RequestInit = {}): Promise<Response> {
+  async function call(url: string, init: RequestInit = {}, allowMissing = false): Promise<Response> {
     const accessToken = await getAccessToken(deps.clientId, deps.clientSecret, deps.refreshToken);
     const res = await fetch(url, { ...init, headers: { ...init.headers, Authorization: `Bearer ${accessToken}` } });
-    if (!res.ok) throw new Error(`Drive: ${init.method ?? 'GET'} HTTP ${res.status}`);
+    if (!res.ok && !(allowMissing && res.status === 404)) throw new MoveProblem(`Drive: ${init.method ?? 'GET'} HTTP ${res.status}`);
     return res;
   }
   async function listAll<T>(url: string, key: string): Promise<T[]> {
@@ -229,12 +265,18 @@ export function createAttributionDrive(deps: DriveDeps): AttributionDrive {
     } while (pageToken);
     return items;
   }
+  async function findFiles(condition: string): Promise<AttributionFile[]> {
+    const q = encodeURIComponent(condition);
+    const files = await listAll<{ id: string; name: string; parents?: string[]; trashed: boolean }>(
+      `${FILES}?q=${q}&fields=nextPageToken,files(id,name,parents,trashed)&pageSize=1000`, 'files');
+    return files.flatMap(({ id, name, parents, trashed }) => (parents?.[0] ? [{ id, name, folderId: parents[0], trashed }] : []));
+  }
+  const byName = `(name='${LEGACY_UPLOAD_LOG_FILE_NAME}' or name='${MANIFEST_FILE_NAME}')`;
   return {
-    async listAttributionFiles() {
-      const q = encodeURIComponent(`name='${LEGACY_UPLOAD_LOG_FILE_NAME}' or name='${MANIFEST_FILE_NAME}'`);
-      const files = await listAll<{ id: string; name: string; parents?: string[]; trashed: boolean }>(
-        `${FILES}?q=${q}&fields=nextPageToken,files(id,name,parents,trashed)&pageSize=1000`, 'files');
-      return files.flatMap(({ id, name, parents, trashed }) => (parents?.[0] ? [{ id, name, folderId: parents[0], trashed }] : []));
+    listAttributionFiles: () => findFiles(byName),
+    listAttributionFilesIn: folderId => findFiles(`'${escapeDriveQueryValue(folderId)}' in parents and ${byName}`),
+    async exists(fileId) {
+      return (await call(`${FILES}/${fileId}?fields=id`, {}, true)).ok;
     },
     async getFolder(folderId) {
       const { parents, name, modifiedTime, trashed } = await (await call(`${FILES}/${folderId}?fields=parents,name,modifiedTime,trashed`)).json();
