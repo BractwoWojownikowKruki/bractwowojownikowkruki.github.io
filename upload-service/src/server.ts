@@ -6569,7 +6569,13 @@ export function createRequestListener(deps: ServerDeps) {
       res.end();
       return;
     }
-    const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
+    // Only the path and query are used for routing, so the base is a constant and the Host header
+    // is never read.
+    const url = URL.parse(req.url ?? '/', 'http://localhost');
+    if (!url) {
+      sendJson(res, 400, { error: 'Nieprawidłowy adres żądania.' });
+      return;
+    }
     try {
       // Enforced once, centrally, for every browser-originated state-changing request rather than per-handler -
       // see design-v2.md "CSRF - one mandatory rule": a route added later inherits this
@@ -6864,7 +6870,12 @@ export function createRequestListener(deps: ServerDeps) {
         sendJson(res, 404, { error: 'Nie znaleziono.' });
       }
     } catch (err) {
-      if (err instanceof AuthError) {
+      if (res.headersSent) {
+        // The status line can no longer change, so closing the connection is the only way left to
+        // tell the client that this response is incomplete.
+        console.error(err);
+        res.destroy();
+      } else if (err instanceof AuthError) {
         sendJson(res, err.status, { error: err.message });
       } else if (err instanceof AuditQueryError) {
         // Deterministic rejection of an unsupported audit query shape (e.g. two primary
