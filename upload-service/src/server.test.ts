@@ -5408,6 +5408,37 @@ test('/delete-drive-gallery removes what was stored about the gallery\'s uploade
   }
 });
 
+test('/delete-drive-gallery keeps the folder when the stored attribution cannot be removed, so the deletion can be repeated', async () => {
+  const folderId = uniqueFolderId();
+  const firestore = createInMemoryFirestoreClient();
+  firestore.seed('galleryUploads', folderId, { f1: { fileId: 'f1', email: ALICE.email, uploadedAt: '2026-01-01T00:00:00.000Z' } });
+  let failing = true;
+  let folderDeletions = 0;
+  const deps = makeDeps({
+    firestore: {
+      ...firestore,
+      deleteDoc: async (collection, id) => {
+        if (failing && collection === 'galleryUploads') throw new Error('Firestore unavailable');
+        await firestore.deleteDoc(collection, id);
+      },
+    },
+    drive: { ...makeStatefulGalleryDrive(folderId).drive, deleteFolder: async () => { folderDeletions += 1; } },
+  });
+  await withServer(deps, async baseUrl => {
+    const res = await fetch(`${baseUrl}/delete-drive-gallery`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ folderId }),
+    });
+    assert.equal(res.status, 500);
+    assert.equal(folderDeletions, 0);
+    failing = false;
+    await postGalleryJson(baseUrl, '/delete-drive-gallery', '', { folderId });
+  });
+  assert.equal(folderDeletions, 1);
+  assert.equal(await firestore.getDoc('galleryUploads', folderId), null);
+});
+
 test('POST /gallery-photos/start issues a token for an existing gallery folder', async () => {
   const deps = makeDeps({
     driveParentFolderId: 'parent-1',

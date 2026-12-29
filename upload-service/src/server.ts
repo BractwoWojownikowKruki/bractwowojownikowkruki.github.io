@@ -5553,20 +5553,18 @@ async function handleDeleteDriveGallery(req: IncomingMessage, res: ServerRespons
         resource: { kind: 'gallery', key: `gallery:${folderId}`, display: folderId },
         changes: [{ field: 'name', after: folderId }],
       },
-      async () => deps.drive.deleteFolder(folderId),
+      async () => {
+        // First, because only a gallery whose folder still exists can be deleted again: if either
+        // step fails, repeating the request finishes the job and leaves nothing behind.
+        await deleteGalleryAttribution(deps.firestore, folderId);
+        await deps.drive.deleteFolder(folderId);
+      },
     );
   } catch (err) {
     logDestructiveAction('delete-drive-gallery', identity.email, folderId, 'error', err);
     throw err;
   }
   logDestructiveAction('delete-drive-gallery', identity.email, folderId, 'ok');
-  // Best-effort: the gallery itself is already gone, so a failure here must not report the
-  // deletion as failed.
-  try {
-    await deleteGalleryAttribution(deps.firestore, folderId);
-  } catch (err) {
-    console.error('Nie udało się usunąć informacji o autorach zdjęć galerii:', err);
-  }
   // Invalidated immediately rather than left to expire on its own TTL, so the deletion is
   // reflected on the next /galleries call instead of up to galleriesCacheTtlMs later.
   galleriesCache = null;
