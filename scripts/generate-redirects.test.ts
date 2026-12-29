@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readdirSync } from 'node:fs';
 import { renderRedirectPage } from './generate-redirects.ts';
+import { isValidRedirectPath } from '../upload-service/src/github.ts';
 
 test('renderRedirectPage embeds the target in a meta-refresh redirect', () => {
   const html = renderRedirectPage('https://discord.gg/abc123');
@@ -29,4 +31,18 @@ test('renderRedirectPage shows the site logo linking home, styled like the rest 
 test('renderRedirectPage shows a "Poczekaj..." message', () => {
   const html = renderRedirectPage('https://discord.gg/abc123');
   assert.match(html, /Poczekaj\./);
+});
+
+// KRKG-157: the admin panel must refuse every alias this build would refuse. Lives here rather than
+// in upload-service because only this suite runs when public/ changes.
+test('every top-level public/ directory is a reserved redirect alias', () => {
+  const directories = readdirSync(new URL('../public/', import.meta.url), { withFileTypes: true })
+    .filter(entry => entry.isDirectory())
+    .map(entry => entry.name);
+  assert.ok(directories.includes('galerie'));
+  assert.deepEqual(
+    directories.filter(isValidRedirectPath),
+    [],
+    'add the new directory to RESERVED_REDIRECT_PATHS in upload-service/src/github.ts',
+  );
 });

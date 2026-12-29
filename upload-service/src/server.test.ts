@@ -200,6 +200,7 @@ function makeFakeGithub(overrides: Partial<GithubClient> = {}): GithubClient {
     appendAlbumToMain: async () => {},
     removeAlbumFromMain: async () => {},
     listRedirects: async () => [],
+    listLegacyRedirects: async () => [],
     appendRedirectToMain: async () => {},
     removeRedirectFromMain: async () => {},
     ...overrides,
@@ -4170,6 +4171,48 @@ test('POST /admin/redirects rejects an invalid alias without touching GitHub', a
     assert.equal(res.status, 400);
     assert.equal(githubCalled, false);
   });
+});
+
+test('POST /admin/redirects rejects an alias used by a legacy address without saving it', async () => {
+  let saved = false;
+  const firestore = createInMemoryFirestoreClient();
+  const deps = makeDeps({
+    firestore,
+    github: makeFakeGithub({
+      listLegacyRedirects: async () => [{ path: 'emeryci', target: '/wojownicy/emeryci/' }],
+      appendRedirectToMain: async () => { saved = true; },
+    }),
+  });
+  await withServer(deps, async baseUrl => {
+    const res = await fetch(`${baseUrl}/admin/redirects`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: ' Emeryci ', target: 'https://example.com/' }),
+    });
+    assert.equal(res.status, 400);
+    assert.match(((await res.json()) as { error: string }).error, /emeryci.*stary adres/);
+  });
+  assert.equal(saved, false);
+  assert.deepEqual(await firestore.listDocs('auditOperations'), []);
+});
+
+test('POST /admin/redirects saves nothing when the legacy addresses cannot be read', async () => {
+  let saved = false;
+  const deps = makeDeps({
+    github: makeFakeGithub({
+      listLegacyRedirects: async () => { throw new Error('GitHub niedostępny'); },
+      appendRedirectToMain: async () => { saved = true; },
+    }),
+  });
+  await withServer(deps, async baseUrl => {
+    const res = await fetch(`${baseUrl}/admin/redirects`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: 'discord', target: 'https://example.com/' }),
+    });
+    assert.equal(res.status, 500);
+  });
+  assert.equal(saved, false);
 });
 
 test('POST /admin/redirects rejects a non-http(s) target without touching GitHub', async () => {

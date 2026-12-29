@@ -7,6 +7,7 @@ import {
   buildRedirectsJsonWithout,
   buildUpdatedAlbumsJson,
   buildUpdatedRedirectsJson,
+  createGithubClient,
   fetchRedirectsJson,
   isValidRedirectPath,
   isValidRedirectTarget,
@@ -212,6 +213,20 @@ test('fetchRedirectsJson reads and parses redirects.json from GitHub', async () 
 
   const entries = await fetchRedirectsJson({ token: 't', repo: 'r/r' }, fetchImpl);
   assert.deepEqual(entries, [{ path: 'discord', target: 'https://discord.gg/abc123' }]);
+});
+
+test('createGithubClient reads the legacy addresses from legacy-redirects.json', async t => {
+  const calls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    calls.push(url);
+    return jsonResponse(200, {
+      content: Buffer.from(JSON.stringify([{ path: 'emeryci', target: '/wojownicy/emeryci/' }])).toString('base64'),
+      sha: 'sha-1',
+    });
+  });
+  const entries = await createGithubClient({ token: 't', repo: 'r/r' }).listLegacyRedirects();
+  assert.deepEqual(entries, [{ path: 'emeryci', target: '/wojownicy/emeryci/' }]);
+  assert.deepEqual(calls, ['https://api.github.com/repos/r/r/contents/legacy-redirects.json?ref=main']);
 });
 
 test('appendRedirectToMain succeeds on the first attempt when nothing else has written concurrently', async () => {

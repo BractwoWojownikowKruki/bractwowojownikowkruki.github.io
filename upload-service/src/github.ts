@@ -115,18 +115,40 @@ export interface RedirectEntry {
 
 // Mirrors the top-level directories public/ (and therefore dist/) already reserves - an alias
 // colliding with one of these would otherwise only surface as a build-time failure in
-// generate-redirects.ts, long after the admin already believes the redirect was saved.
+// generate-redirects.ts, long after the admin already believes the redirect was saved. A hand-kept
+// copy because the deployed container holds only upload-service/ - scripts/generate-redirects.test.ts
+// (root suite) fails when a public/ directory is missing here.
 const RESERVED_REDIRECT_PATHS = new Set([
   'admin',
+  'aktualnosci',
+  'app',
+  'audyt',
   'banner-photos',
+  'czlonkowie',
   'facebook',
   'galerie',
+  'grafiki',
+  'icons',
   'kontakt',
+  'lista-wyjazdowa',
+  'logowanie',
   'nabor',
   'o-nas',
+  'oferty',
+  'people-data',
+  'people-photos',
+  'pliki',
+  'poradnik-walki',
+  'profil',
+  'publiczne-materialy',
+  'pwa-icons',
+  'shared',
+  'sprzet-obozowy',
   'turniej',
   'vendor',
   'wojownicy',
+  'zasady-bractwa',
+  'zgloszenie',
 ]);
 
 const REDIRECT_PATH_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -163,15 +185,25 @@ export function buildRedirectsJsonWithout(currentContent: string, path: string):
   return JSON.stringify(filtered, null, 2) + '\n';
 }
 
-export async function fetchRedirectsJson(deps: GithubDeps, fetchImpl: typeof fetch = fetch): Promise<RedirectEntry[]> {
-  const getRes = await fetchImpl(`https://api.github.com/repos/${deps.repo}/contents/redirects.json?ref=main`, {
+async function fetchRedirectEntries(deps: GithubDeps, fileName: string, fetchImpl: typeof fetch): Promise<RedirectEntry[]> {
+  const getRes = await fetchImpl(`https://api.github.com/repos/${deps.repo}/contents/${fileName}?ref=main`, {
     headers: { Authorization: `Bearer ${deps.token}`, Accept: 'application/vnd.github+json' },
   });
   if (!getRes.ok) {
-    throw new Error(`Nie udało się odczytać redirects.json z GitHub: HTTP ${getRes.status}`);
+    throw new Error(`Nie udało się odczytać ${fileName} z GitHub: HTTP ${getRes.status}`);
   }
   const file = (await getRes.json()) as { content: string };
   return JSON.parse(Buffer.from(file.content, 'base64').toString('utf8'));
+}
+
+export async function fetchRedirectsJson(deps: GithubDeps, fetchImpl: typeof fetch = fetch): Promise<RedirectEntry[]> {
+  return fetchRedirectEntries(deps, 'redirects.json', fetchImpl);
+}
+
+// The old WordPress addresses the site build also turns into pages. Read-only here: the admin panel
+// neither lists nor edits them, it only has to refuse an alias that would collide with one.
+export async function fetchLegacyRedirectsJson(deps: GithubDeps, fetchImpl: typeof fetch = fetch): Promise<RedirectEntry[]> {
+  return fetchRedirectEntries(deps, 'legacy-redirects.json', fetchImpl);
 }
 
 export async function appendRedirectToMain(
@@ -206,6 +238,7 @@ export interface GithubClient {
   appendAlbumToMain(entry: NewAlbumEntry): Promise<void>;
   removeAlbumFromMain(url: string): Promise<void>;
   listRedirects(): Promise<RedirectEntry[]>;
+  listLegacyRedirects(): Promise<RedirectEntry[]>;
   appendRedirectToMain(entry: RedirectEntry): Promise<void>;
   removeRedirectFromMain(path: string): Promise<void>;
 }
@@ -217,6 +250,7 @@ export function createGithubClient(deps: GithubDeps): GithubClient {
     appendAlbumToMain: entry => appendAlbumToMain(deps, entry),
     removeAlbumFromMain: url => removeAlbumFromMain(deps, url),
     listRedirects: () => fetchRedirectsJson(deps),
+    listLegacyRedirects: () => fetchLegacyRedirectsJson(deps),
     appendRedirectToMain: entry => appendRedirectToMain(deps, entry),
     removeRedirectFromMain: path => removeRedirectFromMain(deps, path),
   };

@@ -2273,6 +2273,10 @@ async function handleAdminCreateRedirect(req: IncomingMessage, res: ServerRespon
   if (!isValidRedirectTarget(trimmedTarget)) {
     throw new AuthError('Docelowy adres musi być pełnym adresem URL zaczynającym się od http:// lub https://.', 400);
   }
+  const legacyRedirects = await deps.github.listLegacyRedirects();
+  if (legacyRedirects.some(entry => entry.path === trimmedPath)) {
+    throw new AuthError(`Alias "${trimmedPath}" jest już zajęty przez stary adres strony. Wybierz inny.`, 400);
+  }
   await executeAuditedExternalMutation(
     deps.firestore,
     {
