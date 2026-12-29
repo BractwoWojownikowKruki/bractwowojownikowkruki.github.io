@@ -43,3 +43,22 @@ test('repairMergedExtraDues moves statuses of merged people to their account, an
 
   assert.deepEqual(await repairMergedExtraDues(client, true), { entries: [], ownerless: ['namiot_purged'] });
 });
+
+test('repairMergedExtraDues keeps the second status when the account lost the first one during the run', async () => {
+  const client = createInMemoryFirestoreClient();
+  for (const personId of ['first', 'second']) {
+    client.seed('persons', personId, { personId, mergedInto: 'ala@example.test' });
+    client.seed('duesExtraStatus', `namiot_${personId}`, { chargeId: 'namiot', personId, status: 'paid' });
+  }
+  let transactions = 0;
+  const interrupted: typeof client = {
+    ...client,
+    runTransaction: async fn => {
+      transactions += 1;
+      if (transactions === 2) await client.deleteDoc('duesExtraStatus', 'namiot_ala@example.test');
+      return client.runTransaction(fn);
+    },
+  };
+  await repairMergedExtraDues(interrupted, true);
+  assert.equal((await client.getDoc<{ status: string }>('duesExtraStatus', 'namiot_ala@example.test'))?.status, 'paid');
+});

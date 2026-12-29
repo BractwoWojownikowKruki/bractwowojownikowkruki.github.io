@@ -37,8 +37,8 @@ export async function repairMergedExtraDues(client: FirestoreLikeClient, apply: 
   const personByKey = new Map(persons.map(({ data }) => [data.personId.toLowerCase(), data]));
   const memberKeys = new Set(members.map(({ id }) => id.toLowerCase()));
   const report: RepairReport = { entries: [], ownerless: [] };
-  // Two people merged into one account can both have a status for a charge. Only the first moves,
-  // and a dry run, which writes nothing, has to remember that.
+  // Two people merged into one account can both have a status for a charge. Only the first moves.
+  // A dry run writes nothing, so it has to remember that; --apply trusts only what is stored.
   const claimed = new Set<string>();
 
   for (const { id, data } of statuses) {
@@ -53,7 +53,7 @@ export async function repairMergedExtraDues(client: FirestoreLikeClient, apply: 
       const current = await tx.getDoc<ExtraStatusDoc>(EXTRA_STATUS_COLLECTION, id);
       const accountStatus = await tx.getDoc<ExtraStatusDoc>(EXTRA_STATUS_COLLECTION, accountStatusId);
       if (!current) return null;
-      const outcome = accountStatus || claimed.has(accountStatusId) ? 'dropped' : 'moved';
+      const outcome = accountStatus || (!apply && claimed.has(accountStatusId)) ? 'dropped' : 'moved';
       if (apply) {
         if (outcome === 'moved') await tx.setDoc(EXTRA_STATUS_COLLECTION, accountStatusId, { ...current, personId: account.toLowerCase() });
         await tx.deleteDoc(EXTRA_STATUS_COLLECTION, id);
