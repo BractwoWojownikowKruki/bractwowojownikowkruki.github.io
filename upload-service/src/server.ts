@@ -502,10 +502,13 @@ function releaseUploadSlot(folderId: string): void {
 // Releases the slot of a file that has since been deleted or moved out of the folder, so it can be
 // added again even when the folder was full. A file uploaded by this instance always holds a slot;
 // one only seen in a listing holds a slot only if the counter started from a listing that had it.
-function releaseSlotOfMissingFile(folderId: string, key: string, uploadedId: string | null): void {
-  if (uploadedId !== null || countedListingKeys.get(folderId)?.delete(key)) {
-    releaseUploadSlot(folderId);
-  }
+// Uses reserveUploadSlot's lock, so a counter that is just being started is complete by then.
+async function releaseSlotOfMissingFile(folderId: string, key: string, uploadedId: string | null): Promise<void> {
+  await withFolderLock(folderId, async () => {
+    if (uploadedId !== null || countedListingKeys.get(folderId)?.delete(key)) {
+      releaseUploadSlot(folderId);
+    }
+  });
 }
 
 // Same in-process, single-instance approach as activeSubmissionCounts above, this time tracking
@@ -5774,7 +5777,7 @@ async function handleUpload(req: IncomingMessage, res: ServerResponse, url: URL,
       if (uploadedId !== undefined) {
         if (await isKnownFileStillInDrive(deps.drive, folderId as string, key, uploadedId)) return null;
         known.delete(key);
-        releaseSlotOfMissingFile(folderId as string, key, uploadedId);
+        await releaseSlotOfMissingFile(folderId as string, key, uploadedId);
       }
       const uploadResult = await uploadAudited();
       known.set(key, uploadResult.id);

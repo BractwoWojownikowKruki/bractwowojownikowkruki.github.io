@@ -5249,6 +5249,54 @@ test('/upload does not free a place for a photo that was deleted before the gall
   assert.deepEqual(names.sort(), ['a.jpg', 'b.jpg']);
 });
 
+test('/upload accepts a deleted photo again when its deletion is noticed while the gallery is still being counted', async () => {
+  const folderId = uniqueFolderId();
+  let names = ['a.jpg', 'b.jpg'];
+  let listingCount = 0;
+  let finishCounting: () => void = () => undefined;
+  const deps = makeDeps({
+    maxFilesPerSubmission: 2,
+    drive: makeFakeDrive({
+      listFiles: async () => {
+        listingCount++;
+        const files = names.map(name => ({ name, size: VALID_JPEG_BYTES.length }));
+        // The second listing is the one the photo counter starts from.
+        if (listingCount === 2) await new Promise<void>(resolve => { finishCounting = resolve; });
+        return files;
+      },
+      uploadFileStream: async (_f, name, _m, stream) => {
+        for await (const _chunk of stream) {
+          // drain
+        }
+        names.push(name);
+        return { id: `id-${name}` };
+      },
+    }),
+  });
+  await withServer(deps, async baseUrl => {
+    const token = await issueTestSubmissionToken(deps, folderId);
+    const upload = async (name: string) => (await fetch(`${baseUrl}/upload?folderId=${folderId}&fileName=${name}&mimeType=image/jpeg`, {
+      method: 'POST', headers: { 'X-Submission-Token': token }, body: VALID_JPEG_BYTES,
+    })).status;
+    const listingStarted = async (count: number) => {
+      while (listingCount < count) await new Promise(resolve => setTimeout(resolve, 1));
+    };
+    assert.equal(await upload('a.jpg'), 200); // skipped as a duplicate, nothing counted yet
+    const other = upload('c.jpg');
+    await listingStarted(2);
+    names = ['b.jpg'];
+    const again = upload('a.jpg');
+    await listingStarted(3);
+    // Lets the request that saw the third listing act on it before the count is known.
+    await new Promise(resolve => setImmediate(resolve));
+    finishCounting();
+    assert.equal(await other, 400);
+    assert.equal(await again, 200);
+    assert.equal(await upload('c.jpg'), 400);
+  });
+  assert.deepEqual(names.sort(), ['a.jpg', 'b.jpg']);
+});
+
 test('/upload does not skip a same-named, same-sized file whose original last-modified time differs', async () => {
   let uploadFileStreamCalled = false;
   const deps = makeDeps({
