@@ -345,7 +345,6 @@ export interface PersonMergeDocMove {
   toId: string;
   /** The identity field rewritten to the account key on the moved document. */
   keyField: 'memberEmail' | 'email' | 'personId';
-  data: Record<string, unknown>;
 }
 
 /** The member identity fields a merge may fill from the person; a value the account already has wins. */
@@ -434,15 +433,15 @@ export async function planPersonMerge(
   for (const doc of signups) {
     if (!doc.id.toLowerCase().endsWith(`_${personKey}`)) continue;
     const eventId = String(doc.data.eventId ?? doc.id.slice(0, doc.id.length - personKey.length - 1));
-    moves.push({ collection: SIGNUPS_COLLECTION, fromId: doc.id, toId: `${eventId}_${email}`, keyField: 'memberEmail', data: doc.data });
+    moves.push({ collection: SIGNUPS_COLLECTION, fromId: doc.id, toId: `${eventId}_${email}`, keyField: 'memberEmail' });
   }
   for (const doc of dues) {
     if (!doc.id.toLowerCase().startsWith(`${personKey}_`)) continue;
     const year = doc.id.slice(personKey.length + 1);
-    moves.push({ collection: DUES_COLLECTION, fromId: doc.id, toId: `${email}_${year}`, keyField: 'email', data: doc.data });
+    moves.push({ collection: DUES_COLLECTION, fromId: doc.id, toId: `${email}_${year}`, keyField: 'email' });
   }
   for (const doc of extraStatuses) {
-    moves.push({ collection: EXTRA_STATUS_COLLECTION, fromId: doc.id, toId: extraStatusId(doc.data.chargeId, email), keyField: 'personId', data: { ...doc.data } });
+    moves.push({ collection: EXTRA_STATUS_COLLECTION, fromId: doc.id, toId: extraStatusId(doc.data.chargeId, email), keyField: 'personId' });
   }
 
   return { ok: true, plan: { personId: person.personId, accountEmail: email, moves, equipmentIds } };
@@ -473,7 +472,12 @@ export async function applyPersonMerge(
   const personProfileKey = plan.personId.toLowerCase();
   const personProfile = await tx.getDoc<PersonMergeProfile>(PROFILES_COLLECTION, personProfileKey);
   const accountProfile = await tx.getDoc<PersonMergeProfile>(PROFILES_COLLECTION, plan.accountEmail);
-  const targets = await Promise.all(plan.moves.map((move) => tx.getDoc<Record<string, unknown>>(move.collection, move.toId)));
+  // The sources are read again too: a payment recorded since the plan was made must not be lost.
+  const documents = await Promise.all(plan.moves.map(async (move) => ({
+    move,
+    source: await tx.getDoc<Record<string, unknown>>(move.collection, move.fromId),
+    target: await tx.getDoc<Record<string, unknown>>(move.collection, move.toId),
+  })));
   // KRKG-97: private equipment follows the person to the account, like signups and dues.
   const repointedEquipment = await keepEquipmentIdsStillOwnedBy(tx, plan.equipmentIds, plan.personId);
 
@@ -499,11 +503,12 @@ export async function applyPersonMerge(
     [DUES_COLLECTION]: { moved: outcome.movedDues, dropped: outcome.droppedDues },
     [EXTRA_STATUS_COLLECTION]: { moved: outcome.movedExtraDues, dropped: outcome.droppedExtraDues },
   };
-  for (const [i, move] of plan.moves.entries()) {
-    if (targets[i]) {
+  for (const { move, source, target } of documents) {
+    if (!source) continue;
+    if (target) {
       reported[move.collection].dropped.push(move.fromId);
     } else {
-      await tx.setDoc(move.collection, move.toId, { ...move.data, [move.keyField]: plan.accountEmail });
+      await tx.setDoc(move.collection, move.toId, { ...source, [move.keyField]: plan.accountEmail });
       reported[move.collection].moved.push(move.toId);
     }
     await tx.deleteDoc(move.collection, move.fromId);

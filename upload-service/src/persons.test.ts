@@ -429,6 +429,9 @@ test('merge recomputes blanks and the profile at apply time, so a newer account 
   seedAccount(client, { lastName: '', firstName: '', nickname: null, sectionId: '', categoryId: null });
   const person = await createPerson(client, baseFields, 'opiekun@example.test', 'admin@example.test');
   client.seed('listaWyjazdowaProfile', person.personId, { weaponIds: ['tarcza'], wpisowePaid: false });
+  for (const chargeId of ['namiot', 'wiata']) {
+    client.seed('duesExtraStatus', `${chargeId}_${person.personId}`, { chargeId, personId: person.personId, status: 'unpaid' });
+  }
 
   const planned = await planPersonMerge(client, person.personId, accountEmail);
   assert.equal(planned.ok, true);
@@ -438,10 +441,15 @@ test('merge recomputes blanks and the profile at apply time, so a newer account 
   // (the same window a transaction retry opens up). Those newer values must survive.
   await client.setDoc('members', accountEmail, { lastName: 'Nowak', firstName: 'Kasia', nickname: 'Kasia', sectionId: 'warszawa', categoryId: 'thing' });
   await client.setDoc('listaWyjazdowaProfile', accountEmail, { weaponIds: ['miecz'], wpisowePaid: false });
+  // Payments recorded in the same window must survive as well, and a removed one must not return.
+  await client.setDoc('duesExtraStatus', `namiot_${person.personId}`, { status: 'paid' });
+  await client.deleteDoc('duesExtraStatus', `wiata_${person.personId}`);
 
   const applied = await client.runTransaction((tx) => applyPersonMerge(tx, planned.plan, 'admin@example.test'));
   assert.equal(applied.ok, true);
   if (!applied.ok) return;
+  assert.equal(await getExtraStatus(client, 'namiot', accountEmail), 'paid', 'the newer payment status must survive');
+  assert.deepEqual(applied.outcome.movedExtraDues, [`namiot_${accountEmail}`]);
   assert.deepEqual(applied.outcome.memberFilled, [], 'a now-populated account has no blanks left to fill');
 
   const member = await client.getDoc<Record<string, unknown>>('members', accountEmail);

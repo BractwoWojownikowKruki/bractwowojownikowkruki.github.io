@@ -1,4 +1,4 @@
-import { EXTRA_STATUS_COLLECTION, extraStatusId, type ExtraStatusDoc } from '../src/dues.ts';
+import { EXTRA_STATUS_COLLECTION, extraStatusId, type DuesStatus, type ExtraStatusDoc } from '../src/dues.ts';
 import { createFirestoreClient, type FirestoreLikeClient } from '../src/firestore.ts';
 import type { PersonDoc } from '../src/persons.ts';
 
@@ -14,9 +14,17 @@ import type { PersonDoc } from '../src/persons.ts';
  *   npx tsx scripts/repair-merged-extra-dues.ts [--apply]
  */
 
+export interface RepairEntry {
+  id: string;
+  /** The document that holds the account's status for the same charge. */
+  accountStatusId: string;
+  status: DuesStatus;
+  /** `dropped`: the account has its own status, so this one is removed. */
+  outcome: 'moved' | 'dropped';
+}
+
 export interface RepairReport {
-  moved: string[];
-  dropped: string[];
+  entries: RepairEntry[];
   ownerless: string[];
 }
 
@@ -28,26 +36,33 @@ export async function repairMergedExtraDues(client: FirestoreLikeClient, apply: 
   ]);
   const personByKey = new Map(persons.map(({ data }) => [data.personId.toLowerCase(), data]));
   const memberKeys = new Set(members.map(({ id }) => id.toLowerCase()));
-  const report: RepairReport = { moved: [], dropped: [], ownerless: [] };
+  const report: RepairReport = { entries: [], ownerless: [] };
+  // Two people merged into one account can both have a status for a charge. Only the first moves,
+  // and a dry run, which writes nothing, has to remember that.
+  const claimed = new Set<string>();
 
-  for (const { id } of statuses.filter(({ data }) => personByKey.get(data.personId.toLowerCase())?.mergedInto)) {
-    const outcome = await client.runTransaction(async (tx) => {
-      const status = await tx.getDoc<ExtraStatusDoc>(EXTRA_STATUS_COLLECTION, id);
-      const account = status && personByKey.get(status.personId.toLowerCase())?.mergedInto;
-      if (!status || !account) return null;
-      const targetId = extraStatusId(status.chargeId, account);
-      const target = await tx.getDoc<ExtraStatusDoc>(EXTRA_STATUS_COLLECTION, targetId);
-      if (apply) {
-        if (!target) await tx.setDoc(EXTRA_STATUS_COLLECTION, targetId, { ...status, personId: account.toLowerCase() });
-        await tx.deleteDoc(EXTRA_STATUS_COLLECTION, id);
-      }
-      return target ? 'dropped' : 'moved';
-    });
-    if (outcome) report[outcome].push(id);
-  }
   for (const { id, data } of statuses) {
     const key = data.personId.toLowerCase();
-    if (!personByKey.has(key) && !memberKeys.has(key)) report.ownerless.push(id);
+    const person = personByKey.get(key);
+    if (!person && !memberKeys.has(key)) report.ownerless.push(id);
+    const account = person?.mergedInto;
+    if (!account) continue;
+
+    const accountStatusId = extraStatusId(data.chargeId, account);
+    const entry = await client.runTransaction(async (tx): Promise<RepairEntry | null> => {
+      const current = await tx.getDoc<ExtraStatusDoc>(EXTRA_STATUS_COLLECTION, id);
+      const accountStatus = await tx.getDoc<ExtraStatusDoc>(EXTRA_STATUS_COLLECTION, accountStatusId);
+      if (!current) return null;
+      const outcome = accountStatus || claimed.has(accountStatusId) ? 'dropped' : 'moved';
+      if (apply) {
+        if (outcome === 'moved') await tx.setDoc(EXTRA_STATUS_COLLECTION, accountStatusId, { ...current, personId: account.toLowerCase() });
+        await tx.deleteDoc(EXTRA_STATUS_COLLECTION, id);
+      }
+      return { id, accountStatusId, status: current.status, outcome };
+    });
+    if (!entry) continue;
+    claimed.add(accountStatusId);
+    report.entries.push(entry);
   }
   return report;
 }
@@ -56,9 +71,13 @@ async function main(): Promise<void> {
   const apply = process.argv.includes('--apply');
   const report = await repairMergedExtraDues(createFirestoreClient(), apply);
   console.log(apply ? 'Extra-charge status repair' : 'Extra-charge status repair (dry run, nothing written)');
-  console.log(`  moved to the account: ${report.moved.length}`);
-  console.log(`  removed, the account has its own status: ${report.dropped.length}`);
-  console.log(`  without any owner, left untouched: ${report.ownerless.length}`);
+  for (const { id, accountStatusId, status, outcome } of report.entries) {
+    console.log(outcome === 'moved'
+      ? `  move ${id} (${status}) to ${accountStatusId}`
+      : `  remove ${id} (${status}): ${accountStatusId} stays`);
+  }
+  for (const id of report.ownerless) console.log(`  no owner, left untouched: ${id}`);
+  if (!report.entries.length) console.log('  nothing to repair.');
 }
 
 if (process.argv[1] && process.argv[1].endsWith('repair-merged-extra-dues.ts')) {
