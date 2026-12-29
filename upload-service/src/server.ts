@@ -3384,15 +3384,16 @@ async function handleListaWyjazdowaPutMember(req: IncomingMessage, res: ServerRe
     'profile.member.updated',
     async tx => {
       existing = await tx.getDoc<MemberDoc>('members', targetEmail.toLowerCase());
-      followingCompanions = await findCompanionsFollowingSection(tx, targetEmail, companionIds, existing?.sectionId, fields.sectionId);
+      if (!existing) throw new AuthError('Nie znaleziono takiego członka.', 404);
+      followingCompanions = await findCompanionsFollowingSection(tx, targetEmail, companionIds, existing.sectionId, fields.sectionId);
       return {
         actor: { email: identity.email },
         resource: { kind: 'member', key: `member:${targetEmail.toLowerCase()}`, display: 'member' },
         changes: [
-          { field: 'lastName', ...(existing ? { before: existing.lastName } : {}), after: fields.lastName },
-          { field: 'firstName', ...(existing ? { before: existing.firstName } : {}), after: fields.firstName },
-          { field: 'nickname', ...(existing ? { before: existing.nickname } : {}), after: fields.nickname },
-          { field: 'sectionId', ...(existing ? { before: existing.sectionId } : {}), after: fields.sectionId },
+          { field: 'lastName', before: existing.lastName, after: fields.lastName },
+          { field: 'firstName', before: existing.firstName, after: fields.firstName },
+          { field: 'nickname', before: existing.nickname, after: fields.nickname },
+          { field: 'sectionId', before: existing.sectionId, after: fields.sectionId },
           ...(followingCompanions.length ? [{ field: 'movedCompanions', after: followingCompanions.length }] : []),
         ],
       };
@@ -3409,9 +3410,8 @@ async function handleListaWyjazdowaPutMember(req: IncomingMessage, res: ServerRe
 // Admin-panel counterpart (KRKG-0049's Zarządzanie ludźmi page) to the accountant/admin-role-gated
 // endpoint above - gated by the admin-or-hovding authorizer instead of requireRole('accountant'),
 // matching every other member-editing action on that page (transition, drive-folder link).
-// Requires the member to already exist, unlike handleListaWyjazdowaPutMember's self-service path,
-// which may be creating a brand-new doc - an admin/hovding editing from a list of already-known
-// members should never accidentally create one from a mistyped email.
+// Like the endpoint above, requires the member to already exist - an edit must never create one
+// from a mistyped email.
 //
 // categoryId ("typ członka", KRKG-0050) is handled separately from parseMemberWritableFields on
 // purpose: that helper is shared with the self-service PUT above, and categoryId is admin-owned
@@ -3466,10 +3466,11 @@ async function handleAdminUpdateMemberProfile(req: IncomingMessage, res: ServerR
     async tx => {
       profileToClearWeapons = null;
       const current = await tx.getDoc<MemberDoc>('members', email.toLowerCase());
+      if (!current) throw new AuthError('Nie znaleziono takiego członka.', 404);
       followingCompanions = fields
-        ? await findCompanionsFollowingSection(tx, email, companionIds, current?.sectionId, fields.sectionId)
+        ? await findCompanionsFollowingSection(tx, email, companionIds, current.sectionId, fields.sectionId)
         : [];
-      const effectiveCategoryId = categoryId !== undefined ? categoryId : current?.categoryId ?? null;
+      const effectiveCategoryId = categoryId !== undefined ? categoryId : current.categoryId ?? null;
       if (!weaponAllowedForCategory(effectiveCategoryId ?? '')) {
         const currentProfile = await tx.getDoc<ListaWyjazdowaProfileDoc>('listaWyjazdowaProfile', email.toLowerCase());
         if (currentProfile?.weaponIds.length) profileToClearWeapons = currentProfile;
@@ -3479,15 +3480,15 @@ async function handleAdminUpdateMemberProfile(req: IncomingMessage, res: ServerR
         resource: { kind: 'member', key: `member:${email.toLowerCase()}`, display: 'member' },
         changes: [
           ...(fields ? [
-            { field: 'lastName', before: current?.lastName ?? null, after: fields.lastName },
-            { field: 'firstName', before: current?.firstName ?? null, after: fields.firstName },
-            { field: 'nickname', before: current?.nickname ?? null, after: fields.nickname },
-            { field: 'sectionId', before: current?.sectionId ?? null, after: fields.sectionId },
+            { field: 'lastName', before: current.lastName ?? null, after: fields.lastName },
+            { field: 'firstName', before: current.firstName ?? null, after: fields.firstName },
+            { field: 'nickname', before: current.nickname ?? null, after: fields.nickname },
+            { field: 'sectionId', before: current.sectionId ?? null, after: fields.sectionId },
             ...(followingCompanions.length ? [{ field: 'movedCompanions', after: followingCompanions.length }] : []),
           ] : []),
-          ...(categoryId !== undefined ? [{ field: 'category', before: current?.categoryId ?? null, after: categoryId }] : []),
+          ...(categoryId !== undefined ? [{ field: 'category', before: current.categoryId ?? null, after: categoryId }] : []),
           ...(profileToClearWeapons ? [{ field: 'weaponCount', before: profileToClearWeapons.weaponIds.length, after: 0 }] : []),
-          ...(hidden !== undefined ? [{ field: 'hidden', before: current?.hidden ?? false, after: hidden }] : []),
+          ...(hidden !== undefined ? [{ field: 'hidden', before: current.hidden ?? false, after: hidden }] : []),
         ],
       };
     },
