@@ -16,16 +16,16 @@ export interface UploadAttribution {
   uploadedAt: string;
 }
 
-interface ContributorsDoc {
+export interface ContributorsDoc {
   contributors: string[];
 }
 
 // One document per gallery in each collection. They are separate so that listing the galleries
 // reads the short contributor lists without every photo's entry.
-const UPLOADS_COLLECTION = 'galleryUploads';
-const CONTRIBUTORS_COLLECTION = 'galleryContributors';
+export const UPLOADS_COLLECTION = 'galleryUploads';
+export const CONTRIBUTORS_COLLECTION = 'galleryContributors';
 
-const LEGACY_UPLOAD_LOG_FILE_NAME = '.uploads.json';
+export const LEGACY_UPLOAD_LOG_FILE_NAME = '.uploads.json';
 
 async function readLegacyUploadLog(drive: DriveClient, folderId: string): Promise<UploadAttribution[]> {
   const raw = await drive.readTextFile(folderId, LEGACY_UPLOAD_LOG_FILE_NAME);
