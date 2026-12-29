@@ -173,8 +173,8 @@ async function processGallery(
   const manifests = files.filter(file => file.name === MANIFEST_FILE_NAME).map(file => ({ file, data: parseManifest(file) }));
   const contributors = [...new Set(manifests.flatMap(m => m.data.contributors ?? []))];
   // A manifest rewritten in place keeps its earlier content as revisions, so only one that was
-  // never rewritten is known to be free of contributors.
-  const clean = manifests.filter(({ file, data }) => !file.trashed && data.contributors === undefined && file.revisions === 1);
+  // never rewritten, and holds nothing but a name and a date, is known to be clean.
+  const clean = manifests.filter(({ file, data }) => !file.trashed && file.revisions === 1 && Object.keys(data).every(key => key === 'name' || key === 'date'));
   // Prefer one with a date: that is what a run which stopped halfway has already created.
   const kept = clean.find(m => m.data.date !== undefined) ?? clean[0];
   Object.assign(result, { uploads: uploads.length, contributors: contributors.length, oldFiles: files.length - (kept ? 1 : 0) });
@@ -197,8 +197,9 @@ async function processGallery(
   const manifestId = reusable?.id ?? (await drive.createManifest(folderId, content));
 
   const others = files.filter(file => file.id !== manifestId);
-  const now = await readAll(drive, (await drive.listAttributionFilesIn(folderId)).filter(file => file.id !== manifestId));
-  if (!sameFiles(others, now) || (await drive.readFile(manifestId)) !== (reusable?.content ?? content)) {
+  // A manifest created a moment ago may not be listed yet, so it is only read back.
+  const now = await readAll(drive, (await drive.listAttributionFilesIn(folderId)).filter(file => reusable || file.id !== manifestId));
+  if (!sameFiles(reusable ? files : others, now) || (await drive.readFile(manifestId)) !== (reusable?.content ?? content)) {
     if (!reusable) await drive.deletePermanently(manifestId);
     throw new MoveProblem('galeria zmieniła się w trakcie, uruchom ponownie');
   }
@@ -209,8 +210,8 @@ async function processGallery(
     result.oldFiles -= 1;
   }
   const deleted = new Set(others.map(file => file.id));
-  const unexpected = (await drive.listAttributionFilesIn(folderId)).filter(file => file.id !== manifestId && !deleted.has(file.id));
-  if (unexpected.length || !(await drive.exists(manifestId))) throw new MoveProblem(`po usunięciu nie ma dokładnie jednego pliku ${MANIFEST_FILE_NAME}`);
+  const left = (await drive.listAttributionFilesIn(folderId)).filter(file => !deleted.has(file.id));
+  if (left.length !== 1 || left[0].id !== manifestId || left[0].trashed) throw new MoveProblem(`po usunięciu nie widać dokładnie jednego pliku ${MANIFEST_FILE_NAME}, uruchom ponownie listę`);
 }
 
 export async function moveGalleryAttribution(

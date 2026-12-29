@@ -178,6 +178,32 @@ test('--delete leaves exactly one manifest when a gallery has several identical 
   assert.deepEqual([...fake.files.keys()], ['m1']);
 });
 
+test('--delete replaces a manifest that holds anything besides a name and a date', async () => {
+  const fake = makeDrive();
+  fake.folder('g');
+  fake.file('m', 'g', MANIFEST, { name: 'G', date: '2026-01-01', owner: bob.email });
+  await moveGalleryAttribution(fake.drive, createInMemoryFirestoreClient(), ROOT, 'delete');
+  assert.deepEqual([...fake.files.keys()], ['new-1']);
+  assert.ok(!fake.everything().includes('@'));
+});
+
+test('--delete reports a gallery whose new manifest was moved or trashed before the end', async () => {
+  for (const change of [{ trashed: true }, { folderId: 'elsewhere' }]) {
+    const fake = makeOldGallery();
+    const firestore = createInMemoryFirestoreClient();
+    await moveGalleryAttribution(fake.drive, firestore, ROOT, 'copy');
+    const drive: AttributionDrive = {
+      ...fake.drive,
+      deletePermanently: async id => {
+        await fake.drive.deletePermanently(id);
+        Object.assign(fake.files.get('new-1')!, change);
+      },
+    };
+    const { galleries } = await moveGalleryAttribution(drive, firestore, ROOT, 'delete');
+    assert.match(galleries[0].problem!, /dokładnie jednego/);
+  }
+});
+
 test('--delete reports a file that is still there after its deletion', async () => {
   const fake = makeOldGallery();
   const firestore = createInMemoryFirestoreClient();
