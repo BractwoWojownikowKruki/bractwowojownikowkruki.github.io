@@ -107,7 +107,8 @@ function parseUploadLog(file: ReadFile): UploadAttribution[] {
 
 function parseManifest(file: ReadFile): Partial<StoredGalleryManifest> {
   const parsed = parseJson(file) as Partial<StoredGalleryManifest> | null;
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Array.isArray(parsed.contributors ?? [])) {
+  const isText = (value: unknown) => value === undefined || typeof value === 'string';
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !isText(parsed.name) || !isText(parsed.date) || !Array.isArray(parsed.contributors ?? [])) {
     throw new MoveProblem(`nieoczekiwana treść pliku ${file.name}`);
   }
   return parsed;
@@ -210,8 +211,9 @@ async function processGallery(
     result.oldFiles -= 1;
   }
   const deleted = new Set(others.map(file => file.id));
-  const left = (await drive.listAttributionFilesIn(folderId)).filter(file => !deleted.has(file.id));
-  if (left.length !== 1 || left[0].id !== manifestId || left[0].trashed) throw new MoveProblem(`po usunięciu nie widać dokładnie jednego pliku ${MANIFEST_FILE_NAME}, uruchom ponownie listę`);
+  const left = await readAll(drive, (await drive.listAttributionFilesIn(folderId)).filter(file => !deleted.has(file.id)));
+  const expected: ReadFile = { id: manifestId, name: MANIFEST_FILE_NAME, folderId, trashed: false, content: reusable?.content ?? content, revisions: 1 };
+  if (!sameFiles(left, [expected])) throw new MoveProblem(`po usunięciu nie widać dokładnie jednego, niezmienionego pliku ${MANIFEST_FILE_NAME}, uruchom ponownie listę`);
 }
 
 export async function moveGalleryAttribution(

@@ -187,8 +187,8 @@ test('--delete replaces a manifest that holds anything besides a name and a date
   assert.ok(!fake.everything().includes('@'));
 });
 
-test('--delete reports a gallery whose new manifest was moved or trashed before the end', async () => {
-  for (const change of [{ trashed: true }, { folderId: 'elsewhere' }]) {
+test('--delete reports a gallery whose new manifest was moved, trashed or rewritten before the end', async () => {
+  for (const change of [{ trashed: true }, { folderId: 'elsewhere' }, { revisions: ['{}'] }, { revisions: ['{}', JSON.stringify({ name: 'Wolin', date: '2026-01-01' }, null, 2)] }]) {
     const fake = makeOldGallery();
     const firestore = createInMemoryFirestoreClient();
     await moveGalleryAttribution(fake.drive, firestore, ROOT, 'copy');
@@ -220,7 +220,10 @@ test('a problem never quotes what a file contains', async () => {
     fake.file(`file-${id}`, id, name, 'bob@example.test');
   }
   const report = await moveGalleryAttribution(fake.drive, createInMemoryFirestoreClient(), ROOT, 'list');
-  assert.equal(report.galleries.filter(g => g.problem).length, 2);
+  fake.folder('c');
+  fake.file('file-c', 'c', MANIFEST, { name: { owner: 'bob@example.test' }, date: '2026-01-01' });
+  report.galleries.push(...(await moveGalleryAttribution(fake.drive, createInMemoryFirestoreClient(), ROOT, 'delete')).galleries);
+  assert.deepEqual(report.galleries.map(g => Boolean(g.problem)), [true, true, true, true, true]);
   assert.ok(!JSON.stringify(report).includes('bob'));
 });
 
