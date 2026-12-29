@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createInMemoryFirestoreClient } from './firestore.ts';
+import { getExtraStatus, listExtraStatuses } from './dues.ts';
 import {
   applyPersonMerge,
   applyWeaponCategoryRule,
@@ -333,6 +334,9 @@ test('merge: the person becomes a normal member keyed by the account e-mail', as
     skladkaPaid: false,
   });
   client.seed('duesAnnual', `${person.personId}_2026`, { email: person.personId, year: 2026, status: 'paid' });
+  client.seed('duesExtraStatus', `namiot_${person.personId}`, { chargeId: 'namiot', personId: person.personId, status: 'unpaid' });
+  client.seed('duesExtraStatus', `wiata_${person.personId}`, { chargeId: 'wiata', personId: person.personId, status: 'paid' });
+  client.seed('duesExtraStatus', 'namiot_other@example.test', { chargeId: 'namiot', personId: 'other@example.test', status: 'paid' });
   client.seed('listaWyjazdowaProfile', person.personId, { weaponIds: ['tarcza'], wpisowePaid: false });
 
   const result = await mergePersonIntoAccount(client, person.personId, 'Kasia@Example.test', 'admin@example.test');
@@ -359,6 +363,11 @@ test('merge: the person becomes a normal member keyed by the account e-mail', as
   assert.equal(movedDues?.email, accountEmail);
   assert.equal(await client.getDoc('duesAnnual', `${person.personId}_2026`), null);
 
+  assert.equal(await getExtraStatus(client, 'namiot', accountEmail), 'unpaid', 'an unpaid extra charge follows the person');
+  assert.equal(await getExtraStatus(client, 'wiata', accountEmail), 'paid', 'a paid extra charge follows the person');
+  assert.deepEqual((await listExtraStatuses(client, 'namiot')).map(s => s.personId).sort(), [accountEmail, 'other@example.test']);
+  assert.deepEqual(result.outcome.movedExtraDues.sort(), [`namiot_${accountEmail}`, `wiata_${accountEmail}`]);
+
   const movedProfile = await client.getDoc<{ weaponIds: string[] }>('listaWyjazdowaProfile', accountEmail);
   assert.deepEqual(movedProfile?.weaponIds, ['tarcza'], 'the person weapons become the account weapons');
   assert.equal(await client.getDoc('listaWyjazdowaProfile', person.personId), null);
@@ -381,6 +390,8 @@ test('merge: the account wins every conflict and only has blanks filled', async 
   client.seed('signups', `${eventId}_${accountEmail}`, { eventId, memberEmail: accountEmail, attending: false });
   client.seed('duesAnnual', `${person.personId}_2026`, { email: person.personId, year: 2026, status: 'paid' });
   client.seed('duesAnnual', `${accountEmail}_2026`, { email: accountEmail, year: 2026, status: 'unpaid' });
+  client.seed('duesExtraStatus', `namiot_${person.personId}`, { chargeId: 'namiot', personId: person.personId, status: 'unpaid' });
+  client.seed('duesExtraStatus', `namiot_${accountEmail}`, { chargeId: 'namiot', personId: accountEmail, status: 'paid' });
   client.seed('listaWyjazdowaProfile', person.personId, { weaponIds: ['tarcza'], wpisowePaid: false });
   client.seed('listaWyjazdowaProfile', accountEmail, { weaponIds: ['miecz'], wpisowePaid: true });
 
@@ -389,6 +400,9 @@ test('merge: the account wins every conflict and only has blanks filled', async 
   if (!result.ok) return;
   assert.deepEqual(result.outcome.droppedSignups, [`${eventId}_${person.personId}`]);
   assert.deepEqual(result.outcome.droppedDues, [`${person.personId}_2026`]);
+  assert.deepEqual(result.outcome.droppedExtraDues, [`namiot_${person.personId}`]);
+  assert.equal(await getExtraStatus(client, 'namiot', accountEmail), 'paid', 'the account extra-charge status survives');
+  assert.equal((await listExtraStatuses(client, 'namiot')).length, 1);
   assert.deepEqual(result.outcome.memberFilled, [], 'a fully populated account has no blanks to fill');
 
   const member = await client.getDoc<Record<string, unknown>>('members', accountEmail);
@@ -415,6 +429,9 @@ test('merge recomputes blanks and the profile at apply time, so a newer account 
   seedAccount(client, { lastName: '', firstName: '', nickname: null, sectionId: '', categoryId: null });
   const person = await createPerson(client, baseFields, 'opiekun@example.test', 'admin@example.test');
   client.seed('listaWyjazdowaProfile', person.personId, { weaponIds: ['tarcza'], wpisowePaid: false });
+  for (const chargeId of ['namiot', 'wiata']) {
+    client.seed('duesExtraStatus', `${chargeId}_${person.personId}`, { chargeId, personId: person.personId, status: 'unpaid' });
+  }
 
   const planned = await planPersonMerge(client, person.personId, accountEmail);
   assert.equal(planned.ok, true);
@@ -424,10 +441,15 @@ test('merge recomputes blanks and the profile at apply time, so a newer account 
   // (the same window a transaction retry opens up). Those newer values must survive.
   await client.setDoc('members', accountEmail, { lastName: 'Nowak', firstName: 'Kasia', nickname: 'Kasia', sectionId: 'warszawa', categoryId: 'thing' });
   await client.setDoc('listaWyjazdowaProfile', accountEmail, { weaponIds: ['miecz'], wpisowePaid: false });
+  // Payments recorded in the same window must survive as well, and a removed one must not return.
+  await client.setDoc('duesExtraStatus', `namiot_${person.personId}`, { status: 'paid' });
+  await client.deleteDoc('duesExtraStatus', `wiata_${person.personId}`);
 
   const applied = await client.runTransaction((tx) => applyPersonMerge(tx, planned.plan, 'admin@example.test'));
   assert.equal(applied.ok, true);
   if (!applied.ok) return;
+  assert.equal(await getExtraStatus(client, 'namiot', accountEmail), 'paid', 'the newer payment status must survive');
+  assert.deepEqual(applied.outcome.movedExtraDues, [`namiot_${accountEmail}`]);
   assert.deepEqual(applied.outcome.memberFilled, [], 'a now-populated account has no blanks left to fill');
 
   const member = await client.getDoc<Record<string, unknown>>('members', accountEmail);

@@ -8556,6 +8556,9 @@ test('DELETE /lista-wyjazdowa/persons/permanent purges the person, profile, sign
   firestore.seed('listaWyjazdowaProfile', 'p1', { email: 'p1', weaponIds: [], wpisowePaid: false });
   firestore.seed('signups', 'event-1_p1', { eventId: 'event-1', memberEmail: 'p1', attending: true, skladkaPaid: false });
   firestore.seed('duesAnnual', 'p1_2027', { email: 'p1', year: 2027, status: 'paid' });
+  firestore.seed('duesExtraStatus', 'namiot_p1', { chargeId: 'namiot', personId: 'p1', status: 'unpaid' });
+  firestore.seed('duesExtraStatus', 'namiot_p2', { chargeId: 'namiot', personId: 'p2', status: 'unpaid' });
+  seedPrivateAndTeamEquipment(firestore);
 
   const deps = makeDeps({
     firestore,
@@ -8566,10 +8569,12 @@ test('DELETE /lista-wyjazdowa/persons/permanent purges the person, profile, sign
   await withServer(deps, async baseUrl => {
     const res = await jsonRequest(baseUrl, 'DELETE', '/lista-wyjazdowa/persons/permanent', { personId: 'p1' });
     assert.equal(res.status, 200);
-    assert.deepEqual(await res.json(), { personId: 'p1', deletedSignups: 1, deletedDues: 1 });
+    assert.deepEqual(await res.json(), { personId: 'p1', deletedSignups: 1, deletedDues: 1, deletedExtraDues: 1 });
     assert.equal((await firestore.listDocs('persons')).length, 0, 'the person record is gone');
     assert.equal((await firestore.listDocs('signups')).length, 0, 'their signups are gone (past-trip counts change)');
     assert.equal((await firestore.listDocs('duesAnnual')).length, 0, 'their dues are gone');
+    assert.deepEqual((await firestore.listDocs('duesExtraStatus')).map(d => d.id), ['namiot_p2'], 'only their extra-charge statuses are gone');
+    assert.equal((await firestore.getDoc<{ belongsToPersonId: string | null }>('equipment', 'eq-private'))?.belongsToPersonId, null);
     assert.equal((await firestore.listDocs('listaWyjazdowaProfile')).length, 0, 'their profile is gone');
     assert.ok((await firestore.listDocs<{ action?: string }>('auditEvents')).some((d) => d.data.action === 'person.purged'));
   });
@@ -8669,6 +8674,7 @@ test('PUT /lista-wyjazdowa/persons/account merges for an admin, rejects a hovdin
   seedPerson(firestore, 'p1', 'wojownik@gmail.com');
   seedMember(firestore, 'nowak@gmail.com');
   firestore.seed('signups', 'event-1_p1', { eventId: 'event-1', memberEmail: 'p1', attending: true, skladkaPaid: false });
+  firestore.seed('duesExtraStatus', 'namiot_p1', { chargeId: 'namiot', personId: 'p1', status: 'unpaid' });
 
   const hovding = makeDeps({ firestore, authenticateAdminWithStepUp: async () => { throw new AuthError('Brak uprawnień.', 403); } });
   await withServer(hovding, async baseUrl => {
@@ -8688,6 +8694,8 @@ test('PUT /lista-wyjazdowa/persons/account merges for an admin, rejects a hovdin
     const merged = events.find((d) => d.data.action === 'person.merged');
     assert.ok(merged, 'the merge must be audited');
     assert.equal(merged?.data.changes?.find((c) => c.field === 'movedSignups')?.after, 1, 'the audit must record the documents it moved');
+    assert.equal(merged?.data.changes?.find((c) => c.field === 'movedExtraDues')?.after, 1);
+    assert.equal((await firestore.getDoc<{ status: string }>('duesExtraStatus', 'namiot_nowak@gmail.com'))?.status, 'unpaid');
     assert.equal(merged?.data.changes?.find((c) => c.field === 'ownerPersonId')?.after, null);
 
     assert.equal(

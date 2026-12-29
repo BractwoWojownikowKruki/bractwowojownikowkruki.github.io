@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { AuthError } from './auth.ts';
 import type { FirestoreDoc, FirestoreLikeClient, FirestoreTransaction } from './firestore.ts';
 import { getMember, type MemberDoc } from './members.ts';
-import { listEquipmentIdsOwnedBy, repointEquipmentOwnerInTransaction } from './equipment.ts';
+import { EXTRA_STATUS_COLLECTION, extraStatusId, listExtraStatusesOfPerson } from './dues.ts';
+import { keepEquipmentIdsStillOwnedBy, listEquipmentIdsOwnedBy, repointEquipmentOwnerInTransaction } from './equipment.ts';
 
 type FirestoreWriteContext = Pick<FirestoreLikeClient, 'getDoc' | 'setDoc'>;
 
@@ -339,12 +340,11 @@ interface PersonMergeProfile {
 
 /** One document that moves from the person's key to the account's key. */
 export interface PersonMergeDocMove {
-  collection: typeof SIGNUPS_COLLECTION | typeof DUES_COLLECTION;
+  collection: typeof SIGNUPS_COLLECTION | typeof DUES_COLLECTION | typeof EXTRA_STATUS_COLLECTION;
   fromId: string;
   toId: string;
   /** The identity field rewritten to the account key on the moved document. */
-  keyField: 'memberEmail' | 'email';
-  data: Record<string, unknown>;
+  keyField: 'memberEmail' | 'email' | 'personId';
 }
 
 /** The member identity fields a merge may fill from the person; a value the account already has wins. */
@@ -378,9 +378,11 @@ export interface PersonMergeOutcome {
   /** Document ids written at the account key. */
   movedSignups: string[];
   movedDues: string[];
+  movedExtraDues: string[];
   /** Document ids deleted because the account already had its own (the account wins). */
   droppedSignups: string[];
   droppedDues: string[];
+  droppedExtraDues: string[];
   /** Equipment ids whose private owner was re-pointed to the account (KRKG-97). */
   repointedEquipment: string[];
   profileWritten: boolean;
@@ -398,7 +400,7 @@ function isBlank(value: string | null | undefined): boolean {
 
 /**
  * Reads the current state and works out which documents a merge would move. It only plans the
- * collection scan (signups, annual dues), which a transaction cannot do; the identity/profile
+ * collection scan (signups, annual dues, extra-charge statuses), which a transaction cannot do; the identity/profile
  * decisions are made by `applyPersonMerge` against the state at commit time. Errors are values, not
  * exceptions, so a caller can turn `person_not_found` into its own 404 without catching.
  */
@@ -420,9 +422,10 @@ export async function planPersonMerge(
   if (!member) return { ok: false, reason: 'account_not_found' };
 
   const personKey = person.personId.toLowerCase();
-  const [signups, dues, equipmentIds] = await Promise.all([
+  const [signups, dues, extraStatuses, equipmentIds] = await Promise.all([
     client.listDocs<Record<string, unknown>>(SIGNUPS_COLLECTION),
     client.listDocs<Record<string, unknown>>(DUES_COLLECTION),
+    listExtraStatusesOfPerson(client, personKey),
     listEquipmentIdsOwnedBy(client, personKey),
   ]);
 
@@ -430,12 +433,15 @@ export async function planPersonMerge(
   for (const doc of signups) {
     if (!doc.id.toLowerCase().endsWith(`_${personKey}`)) continue;
     const eventId = String(doc.data.eventId ?? doc.id.slice(0, doc.id.length - personKey.length - 1));
-    moves.push({ collection: SIGNUPS_COLLECTION, fromId: doc.id, toId: `${eventId}_${email}`, keyField: 'memberEmail', data: doc.data });
+    moves.push({ collection: SIGNUPS_COLLECTION, fromId: doc.id, toId: `${eventId}_${email}`, keyField: 'memberEmail' });
   }
   for (const doc of dues) {
     if (!doc.id.toLowerCase().startsWith(`${personKey}_`)) continue;
     const year = doc.id.slice(personKey.length + 1);
-    moves.push({ collection: DUES_COLLECTION, fromId: doc.id, toId: `${email}_${year}`, keyField: 'email', data: doc.data });
+    moves.push({ collection: DUES_COLLECTION, fromId: doc.id, toId: `${email}_${year}`, keyField: 'email' });
+  }
+  for (const doc of extraStatuses) {
+    moves.push({ collection: EXTRA_STATUS_COLLECTION, fromId: doc.id, toId: extraStatusId(doc.data.chargeId, email), keyField: 'personId' });
   }
 
   return { ok: true, plan: { personId: person.personId, accountEmail: email, moves, equipmentIds } };
@@ -448,6 +454,8 @@ export async function planPersonMerge(
  * concurrent account edit cannot be overwritten by the person. Every conflict is resolved in the
  * account's favour: a document that already exists at the account key wins and the person's copy is
  * deleted, and the account's own identity/profile values are never replaced by the person's.
+ *
+ * Firestore rejects a read made after the first write of a transaction, so everything is read first.
  */
 export async function applyPersonMerge(
   tx: FirestoreTransaction,
@@ -461,6 +469,17 @@ export async function applyPersonMerge(
   if (person.deletedAt) return { ok: false, reason: 'person_deleted' };
   const member = await tx.getDoc<MemberDoc>(MEMBERS_COLLECTION, plan.accountEmail);
   if (!member) return { ok: false, reason: 'account_not_found' };
+  const personProfileKey = plan.personId.toLowerCase();
+  const personProfile = await tx.getDoc<PersonMergeProfile>(PROFILES_COLLECTION, personProfileKey);
+  const accountProfile = await tx.getDoc<PersonMergeProfile>(PROFILES_COLLECTION, plan.accountEmail);
+  // The sources are read again too: a payment recorded since the plan was made must not be lost.
+  const documents = await Promise.all(plan.moves.map(async (move) => ({
+    move,
+    source: await tx.getDoc<Record<string, unknown>>(move.collection, move.fromId),
+    target: await tx.getDoc<Record<string, unknown>>(move.collection, move.toId),
+  })));
+  // KRKG-97: private equipment follows the person to the account, like signups and dues.
+  const repointedEquipment = await keepEquipmentIdsStillOwnedBy(tx, plan.equipmentIds, plan.personId);
 
   const now = new Date().toISOString();
   const outcome: PersonMergeOutcome = {
@@ -470,27 +489,32 @@ export async function applyPersonMerge(
     previousOwnerPersonId: person.ownerPersonId ?? null,
     movedSignups: [],
     movedDues: [],
+    movedExtraDues: [],
     droppedSignups: [],
     droppedDues: [],
-    repointedEquipment: [],
+    droppedExtraDues: [],
+    repointedEquipment,
     profileWritten: false,
     memberFilled: [],
   };
 
-  for (const move of plan.moves) {
-    const target = await tx.getDoc<Record<string, unknown>>(move.collection, move.toId);
+  const reported = {
+    [SIGNUPS_COLLECTION]: { moved: outcome.movedSignups, dropped: outcome.droppedSignups },
+    [DUES_COLLECTION]: { moved: outcome.movedDues, dropped: outcome.droppedDues },
+    [EXTRA_STATUS_COLLECTION]: { moved: outcome.movedExtraDues, dropped: outcome.droppedExtraDues },
+  };
+  for (const { move, source, target } of documents) {
+    if (!source) continue;
     if (target) {
-      await tx.deleteDoc(move.collection, move.fromId);
-      (move.collection === SIGNUPS_COLLECTION ? outcome.droppedSignups : outcome.droppedDues).push(move.fromId);
-      continue;
+      reported[move.collection].dropped.push(move.fromId);
+    } else {
+      await tx.setDoc(move.collection, move.toId, { ...source, [move.keyField]: plan.accountEmail });
+      reported[move.collection].moved.push(move.toId);
     }
-    await tx.setDoc(move.collection, move.toId, { ...move.data, [move.keyField]: plan.accountEmail });
     await tx.deleteDoc(move.collection, move.fromId);
-    (move.collection === SIGNUPS_COLLECTION ? outcome.movedSignups : outcome.movedDues).push(move.toId);
   }
 
-  // KRKG-97: private equipment follows the person to the account, like signups and dues above.
-  outcome.repointedEquipment = await repointEquipmentOwnerInTransaction(tx, plan.equipmentIds, plan.personId, plan.accountEmail, mergedBy);
+  await repointEquipmentOwnerInTransaction(tx, repointedEquipment, plan.accountEmail, mergedBy);
 
   // Identity and profile decisions are recomputed here, inside the transaction, from the documents
   // as they are right now - never from the pre-transaction plan. A retry (Firestore may re-run the
@@ -503,9 +527,6 @@ export async function applyPersonMerge(
   if (isBlank(member.sectionId) && person.sectionId?.trim()) memberFills.sectionId = person.sectionId;
   if (member.categoryId == null && person.categoryId) memberFills.categoryId = person.categoryId;
 
-  const personProfileKey = plan.personId.toLowerCase();
-  const personProfile = await tx.getDoc<PersonMergeProfile>(PROFILES_COLLECTION, personProfileKey);
-  const accountProfile = await tx.getDoc<PersonMergeProfile>(PROFILES_COLLECTION, plan.accountEmail);
   let mergedProfile: PersonMergeProfile | null = null;
   if (accountProfile || personProfile) {
     // The account wins wherever it has a value; the person only supplies what the account lacks.
