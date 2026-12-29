@@ -3621,6 +3621,31 @@ test('PUT /admin/members/profile 404s for an unknown member', async () => {
   });
 });
 
+test('PUT /admin/members/profile 404s when the member disappears before the save, and does not recreate it', async () => {
+  const client = createInMemoryFirestoreClient();
+  client.seed('lookupLists', 'sections', { items: [{ id: 'krakow', label: 'Kraków', retired: false }] });
+  client.seed('members', 'ala@example.com', { email: 'ala@example.com', lastName: 'Ala', firstName: '', nickname: null, sectionId: 'krakow', status: 'active' });
+  const runTransaction = client.runTransaction.bind(client);
+  client.runTransaction = async fn => {
+    await client.deleteDoc('members', 'ala@example.com');
+    return runTransaction(fn);
+  };
+  const deps = makeDeps({
+    firestore: client,
+    authenticateAdminOrHovdingWithStepUp: async () => fakeSessionClaims({ sub: 'admin-1', email: 'admin@example.com' }),
+  });
+  await withServer(deps, async baseUrl => {
+    const res = await fetch(`${baseUrl}/admin/members/profile`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', origin: ALLOWED_ORIGIN_FOR_TESTS },
+      body: JSON.stringify({ email: 'ala@example.com', lastName: 'X', firstName: 'Y', nickname: null, sectionId: 'krakow' }),
+    });
+    assert.equal(res.status, 404);
+  });
+  assert.deepEqual(await client.listDocs('members'), []);
+  assert.deepEqual(await client.listDocs('auditEvents'), []);
+});
+
 test('PUT /admin/members/profile rejects an unknown sectionId', async () => {
   const client = createInMemoryFirestoreClient();
   client.seed('lookupLists', 'sections', { items: [{ id: 'krakow', label: 'Kraków', retired: false }] });
@@ -7120,8 +7145,10 @@ test('GET /lista-wyjazdowa/profile returns null when the caller has no profile y
   });
 });
 
-test('PUT /lista-wyjazdowa/member creates the caller\'s own record, ignoring categoryId in the body', async () => {
-  const deps = makeDeps({ firestore: makeListaWyjazdowaFirestore() });
+test('PUT /lista-wyjazdowa/member updates the caller\'s own record, ignoring categoryId in the body', async () => {
+  const firestore = makeListaWyjazdowaFirestore();
+  seedMember(firestore, 'wojownik@gmail.com');
+  const deps = makeDeps({ firestore });
   await withServer(deps, async baseUrl => {
     const res = await putListaWyjazdowa(baseUrl, '/lista-wyjazdowa/member', {
       lastName: 'Ala Kowalska', firstName: 'Ala',
@@ -7157,7 +7184,9 @@ for (const [label, body] of [
 }
 
 test('PUT /lista-wyjazdowa/member accepts lastName+firstName with no nickname at all (ksywka is optional)', async () => {
-  const deps = makeDeps({ firestore: makeListaWyjazdowaFirestore() });
+  const firestore = makeListaWyjazdowaFirestore();
+  seedMember(firestore, 'wojownik@gmail.com');
+  const deps = makeDeps({ firestore });
   await withServer(deps, async baseUrl => {
     const res = await putListaWyjazdowa(baseUrl, '/lista-wyjazdowa/member', {
       lastName: 'Kowalska', firstName: 'Ala',
@@ -7172,7 +7201,9 @@ test('PUT /lista-wyjazdowa/member accepts lastName+firstName with no nickname at
 });
 
 test('PUT /lista-wyjazdowa/member does not backfill nickname from lastName/firstName when nickname is omitted', async () => {
-  const deps = makeDeps({ firestore: makeListaWyjazdowaFirestore() });
+  const firestore = makeListaWyjazdowaFirestore();
+  seedMember(firestore, 'wojownik@gmail.com');
+  const deps = makeDeps({ firestore });
   await withServer(deps, async baseUrl => {
     const res = await putListaWyjazdowa(baseUrl, '/lista-wyjazdowa/member', {
       lastName: 'Kowalska', firstName: 'Ala',
@@ -7200,7 +7231,9 @@ test('PUT /lista-wyjazdowa/member rejects a sectionId that is not in lookupLists
 });
 
 test('PUT /lista-wyjazdowa/member still accepts a retired section the member is already in', async () => {
-  const deps = makeDeps({ firestore: makeListaWyjazdowaFirestore() });
+  const firestore = makeListaWyjazdowaFirestore();
+  seedMember(firestore, 'wojownik@gmail.com');
+  const deps = makeDeps({ firestore });
   await withServer(deps, async baseUrl => {
     const res = await putListaWyjazdowa(baseUrl, '/lista-wyjazdowa/member', {
       lastName: 'Ala Kowalska', firstName: 'Ala',
@@ -7226,6 +7259,7 @@ test('PUT /lista-wyjazdowa/member?memberEmail= lets an accountant edit another m
   const firestore = makeListaWyjazdowaFirestore();
   // KRKG-0108: a Firestore role only counts while its holder is an active member.
   firestore.seed('members', 'wojownik@gmail.com', { email: 'wojownik@gmail.com', status: 'active' });
+  firestore.seed('members', 'inny@example.test', { email: 'inny@example.test', lastName: 'Dawne', firstName: 'Imię', nickname: null, sectionId: 'krakow', status: 'pending' });
   const deps = makeDepsWithRole('accountant', firestore);
   await withServer(deps, async baseUrl => {
     const res = await putListaWyjazdowa(baseUrl, '/lista-wyjazdowa/member?memberEmail=inny@example.test', {
@@ -7238,7 +7272,34 @@ test('PUT /lista-wyjazdowa/member?memberEmail= lets an accountant edit another m
     assert.equal(body.member.lastName, 'Inna Osoba');
     assert.equal(body.member.email, 'inny@example.test');
     assert.equal(body.member.updatedBy, 'wojownik@gmail.com', 'updatedBy must be the accountant, not the edited member');
+    assert.equal(body.member.status, 'pending', 'an edit must not change the membership status');
   });
+});
+
+test('PUT /lista-wyjazdowa/member?memberEmail= returns 404 for an unknown address and writes nothing', async () => {
+  const firestore = makeListaWyjazdowaFirestore();
+  firestore.seed('members', 'wojownik@gmail.com', { email: 'wojownik@gmail.com', status: 'active' });
+  const deps = makeDepsWithRole('accountant', firestore);
+  await withServer(deps, async baseUrl => {
+    const res = await putListaWyjazdowa(baseUrl, '/lista-wyjazdowa/member?memberEmail=nikt@example.test', {
+      lastName: 'Nikt', firstName: 'Nikt',
+      sectionId: 'krakow',
+    });
+    assert.equal(res.status, 404);
+  });
+  assert.deepEqual((await firestore.listDocs('members')).map(doc => doc.id), ['wojownik@gmail.com']);
+  assert.deepEqual(await firestore.listDocs('auditEvents'), []);
+});
+
+test('PUT /lista-wyjazdowa/member returns 404 when the caller has no member record', async () => {
+  const firestore = makeListaWyjazdowaFirestore();
+  await withServer(makeDeps({ firestore }), async baseUrl => {
+    const res = await putListaWyjazdowa(baseUrl, '/lista-wyjazdowa/member', {
+      lastName: 'Kowalska', firstName: 'Ala', sectionId: 'krakow',
+    });
+    assert.equal(res.status, 404);
+  });
+  assert.deepEqual(await firestore.listDocs('members'), []);
 });
 
 test('GET /lista-wyjazdowa/lookup-lists returns seeded lists', async () => {
@@ -7839,7 +7900,9 @@ test('PUT /lista-wyjazdowa/signups succeeds for an allowlisted member with no me
 });
 
 test('GET /lista-wyjazdowa/roster joins members with their listaWyjazdowaProfile', async () => {
-  const deps = makeDeps({ firestore: makeListaWyjazdowaFirestore(), listMemberEmails: async () => ['wojownik@gmail.com'] });
+  const firestore = makeListaWyjazdowaFirestore();
+  seedMember(firestore, 'wojownik@gmail.com');
+  const deps = makeDeps({ firestore, listMemberEmails: async () => ['wojownik@gmail.com'] });
   await withServer(deps, async baseUrl => {
     await putListaWyjazdowa(baseUrl, '/lista-wyjazdowa/member', { lastName: 'Ala Kowalska', firstName: 'Ala', sectionId: 'krakow' });
     await putListaWyjazdowa(baseUrl, '/lista-wyjazdowa/profile', { weaponIds: ['tarczownik'] });
@@ -9546,6 +9609,7 @@ test('PUT /lista-wyjazdowa/wpisowe succeeds for accountant against an existing p
 
 test('PUT /lista-wyjazdowa/dues requires accountant, validates member exists, and GET reflects it for the right year', async () => {
   const firestore = makeListaWyjazdowaFirestore();
+  seedMember(firestore, 'wojownik@gmail.com');
   await withServer(makeDeps({ firestore, authenticateAdmin: async () => { throw new AuthError('Brak uprawnień.', 403); } }), async baseUrl => {
     const res = await putListaWyjazdowa(baseUrl, '/lista-wyjazdowa/dues?personId=wojownik@gmail.com&year=2027', { status: 'paid' });
     assert.equal(res.status, 403);
@@ -9572,6 +9636,7 @@ test('PUT /lista-wyjazdowa/dues requires accountant, validates member exists, an
 
 test('PUT /lista-wyjazdowa/dues rejects a status outside unpaid/paid/not_applicable, and accepts not_applicable', async () => {
   const firestore = makeListaWyjazdowaFirestore();
+  seedMember(firestore, 'wojownik@gmail.com');
   const deps = makeDepsWithRole('accountant', firestore);
   await withServer(deps, async baseUrl => {
     await putListaWyjazdowa(baseUrl, '/lista-wyjazdowa/member', { lastName: 'Wojownik', firstName: 'Jan', sectionId: 'krakow' });
@@ -9592,6 +9657,7 @@ test('PUT /lista-wyjazdowa/dues rejects a status outside unpaid/paid/not_applica
 
 test('new dues writes are canonical audit events (legacy dues audit-log endpoint removed)', async () => {
   const firestore = makeListaWyjazdowaFirestore();
+  seedMember(firestore, 'wojownik@gmail.com');
   const deps = makeDepsWithRole('accountant', firestore);
   await withServer(deps, async baseUrl => {
     await putListaWyjazdowa(baseUrl, '/lista-wyjazdowa/member', { lastName: 'Wojownik', firstName: 'Jan', sectionId: 'krakow' });
@@ -9682,6 +9748,7 @@ test('PUT /lista-wyjazdowa/dues/year-fee with neither note nor dueDate returns 4
 
 test('GET /lista-wyjazdowa/dues/mine returns only the caller\'s own dues for the requested year', async () => {
   const firestore = makeListaWyjazdowaFirestore();
+  seedMember(firestore, 'wojownik@gmail.com');
   await withServer(makeDeps({ firestore }), async baseUrl => {
     const empty = await fetch(`${baseUrl}/lista-wyjazdowa/dues/mine?year=2027`);
     assert.equal(empty.status, 200);
@@ -9718,6 +9785,7 @@ test('GET /lista-wyjazdowa/dues/mine returns only the caller\'s own dues for the
 // /dues/mine resolves it with the same effectiveDuesStatus as GET /member-profile.
 test('GET /lista-wyjazdowa/dues/mine resolves duesStatus the same way as GET /member-profile', async () => {
   const firestore = makeListaWyjazdowaFirestore();
+  seedMember(firestore, 'wojownik@gmail.com');
   await withServer(makeDeps({ firestore }), async baseUrl => {
     await putListaWyjazdowa(baseUrl, '/lista-wyjazdowa/member', { lastName: 'Wojownik', firstName: 'Jan', sectionId: 'krakow' });
     const year = new Date().getFullYear();
@@ -9785,6 +9853,7 @@ test('wpisowe defaults to not_applicable for Bobo, an explicit status wins, and 
 // read-only while their GET endpoints remain available for migration in Batch 6.
 test('Firestore member and Wyjazdy mutations emit canonical audit records and leave legacy logs read-only', async () => {
   const firestore = makeListaWyjazdowaFirestore();
+  seedMember(firestore, 'wojownik@gmail.com');
   const deps = makeDepsWithRole('accountant', firestore, {
     authenticateSessionOnly: async () => fakeSessionClaims({ sub: 'applicant-1', email: 'applicant@example.test' }),
     listMemberEmails: async () => ['wojownik@gmail.com'],

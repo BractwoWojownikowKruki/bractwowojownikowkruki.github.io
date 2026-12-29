@@ -62,7 +62,7 @@ export async function getMember(client: FirestoreLikeClient, email: string): Pro
  * admin-owned (design.md §7) and are never named in the update, so the merging write
  * (`FirestoreLikeClient.setDoc`) leaves whatever the admin set there - including a value written
  * concurrently with this save, and including fields this codebase does not model - untouched.
- * They are only written on first creation, to give a brand-new document its complete shape.
+ * Throws if the member doc doesn't exist yet - an edit never creates a member.
  */
 export async function saveMember(
   client: FirestoreWriteContext,
@@ -73,35 +73,19 @@ export async function saveMember(
 ): Promise<MemberDoc> {
   const id = email.toLowerCase();
   const existing = preloaded !== undefined ? preloaded : await client.getDoc<MemberDoc>(COLLECTION, id);
-  const now = new Date().toISOString();
+  if (!existing) throw new Error(`Nie znaleziono członka: ${id}`);
   const writable = {
     lastName: fields.lastName,
     firstName: fields.firstName,
     nickname: fields.nickname,
     sectionId: fields.sectionId,
-    updatedAt: now,
+    updatedAt: new Date().toISOString(),
     updatedBy: updatedBy.toLowerCase(),
   };
-  // KRKG-0046: preserves status/appliedAt/approvedAt/approvedBy across a self-service profile
-  // edit, the same way categoryId/driveFolderId were already preserved - a member editing their
-  // own name/nickname/section must never reset their own membership status. A brand-new doc
-  // (existing === null) should not occur in practice once KRKG-0046 ships, since reaching this
-  // function requires already passing an active-status gate - handled defensively regardless.
-  const record: MemberDoc = existing
-    ? { ...existing, ...writable }
-    : {
-        ...writable,
-        email: id,
-        categoryId: null,
-        driveFolderId: null,
-        stagingFolderId: null,
-        status: 'active',
-        appliedAt: now,
-        approvedAt: null,
-        approvedBy: null,
-        lastLoginAt: null,
-        hidden: false,
-      };
+  // KRKG-0046: preserves status/appliedAt/approvedAt/approvedBy across a profile edit, the same way
+  // categoryId/driveFolderId are preserved - editing a name/nickname/section must never reset (or,
+  // KRKG-156, establish) a membership status. New member docs come only from membership.ts.
+  const record: MemberDoc = { ...existing, ...writable };
   await client.setDoc(COLLECTION, id, record);
   return record;
 }

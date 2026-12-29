@@ -9,8 +9,16 @@ test('getMember returns null when no record exists', async () => {
   assert.equal(member, null);
 });
 
-test('saveMember creates a new record with categoryId/driveFolderId defaulted to null', async () => {
+function seedPlainMember(client: ReturnType<typeof createInMemoryFirestoreClient>, email: string): void {
+  client.seed('members', email, {
+    email, lastName: 'Dawne', firstName: '', nickname: null, sectionId: 'krakow',
+    categoryId: null, driveFolderId: null, status: 'active',
+  });
+}
+
+test('saveMember looks the member up by lowercased email and stores what it returns', async () => {
   const client = createInMemoryFirestoreClient();
+  seedPlainMember(client, 'ala@example.test');
   const member = await saveMember(
     client,
     'Ala@Example.test',
@@ -98,6 +106,7 @@ test('saveMember leaves fields it does not know about untouched', async () => {
 
 test('saveMember ignores categoryId/driveFolderId even if present on the input object', async () => {
   const client = createInMemoryFirestoreClient();
+  seedPlainMember(client, 'ala@example.test');
   const member = await saveMember(
     client,
     'ala@example.test',
@@ -151,22 +160,12 @@ test('saveMember preserves an existing status/appliedAt/approvedAt/approvedBy ra
   assert.equal(result.lastName, 'Ala Kowalska-Nowak');
 });
 
-test('saveMember on a brand-new record defaults to status "active"', async () => {
+test('saveMember rejects an unknown member and writes nothing', async () => {
   const client = createInMemoryFirestoreClient();
-  const member = await saveMember(
-    client,
-    'nowy@example.test',
-    {
-      lastName: 'Nowy Członek', firstName: '',
-      nickname: null,
-      sectionId: 'krakow',
-    },
-    'nowy@example.test',
-  );
-  assert.equal(member.status, 'active');
-  assert.equal(member.email, 'nowy@example.test');
-  assert.equal(member.approvedAt, null);
-  assert.ok(member.appliedAt);
+  const fields = { lastName: 'Nowy', firstName: '', nickname: null, sectionId: 'krakow' };
+  await assert.rejects(saveMember(client, 'nowy@example.test', fields, 'nowy@example.test'), /Nie znaleziono członka/);
+  await assert.rejects(saveMember(client, 'nowy@example.test', fields, 'nowy@example.test', null), /Nie znaleziono członka/);
+  assert.deepEqual(await client.listDocs('members'), []);
 });
 
 // KRKG-0047: an accountant/admin editing someone else's record (server.ts's
@@ -174,6 +173,7 @@ test('saveMember on a brand-new record defaults to status "active"', async () =>
 // edited member's - unlike self-service, where the two happen to be equal.
 test('saveMember records the acting editor as updatedBy, distinct from the edited member', async () => {
   const client = createInMemoryFirestoreClient();
+  seedPlainMember(client, 'ala@example.test');
   const updated = await saveMember(
     client,
     'ala@example.test',
@@ -377,6 +377,8 @@ test('recordLastLogin is a silent no-op when the member does not exist', async (
 
 test('listAllMembers returns every member with email populated from the doc id', async () => {
   const client = createInMemoryFirestoreClient();
+  seedPlainMember(client, 'ala@example.test');
+  seedPlainMember(client, 'basia@example.test');
   await saveMember(client, 'ala@example.test', { lastName: 'Ala Kowalska', firstName: '', nickname: null, sectionId: 'krakow' }, 'ala@example.test');
   await saveMember(client, 'basia@example.test', { lastName: 'Basia Nowak', firstName: '', nickname: null, sectionId: 'wroclaw' }, 'basia@example.test');
 
