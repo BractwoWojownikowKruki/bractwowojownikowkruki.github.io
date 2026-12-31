@@ -60,3 +60,26 @@ test('a photo post has no play button', () => {
   assert.match(html, /<img src="photo.jpg"/);
   assert.doesNotMatch(html, /fb-post-play/);
 });
+
+test('the static archive is addressed from the site root, so /aktualnosci/ finds it too', async () => {
+  const requested: string[] = [];
+  const context: Record<string, unknown> = {
+    document: { addEventListener() {}, getElementById: () => null },
+    window: {},
+    fetch: async (url: string) => {
+      requested.push(url);
+      return { ok: true, json: async () => [] };
+    },
+  };
+  vm.runInNewContext(`${source}\n;globalThis.__feed = new FacebookFeed('missing');`, context);
+  const feed = context.__feed as {
+    fetchIndex(): Promise<unknown>;
+    fetchStaticPost(id: string): Promise<unknown>;
+    normalizeStaticPost(post: Record<string, unknown>): { mediaUrl: string | null };
+  };
+  await feed.fetchIndex();
+  await feed.fetchStaticPost('1');
+  assert.deepEqual(requested, ['/facebook/data/index.json', '/facebook/data/posts/1.json']);
+  assert.equal(feed.normalizeStaticPost({ image: 'facebook/images/1.jpg' }).mediaUrl, '/facebook/images/1.jpg');
+  assert.equal(feed.normalizeStaticPost({ image: null }).mediaUrl, null);
+});

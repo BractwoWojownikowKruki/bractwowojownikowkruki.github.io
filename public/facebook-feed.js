@@ -45,14 +45,14 @@ class FacebookFeed {
   }
 
   async fetchIndex() {
-    const res = await fetch('facebook/data/index.json', { cache: 'no-store' });
+    const res = await fetch('/facebook/data/index.json', { cache: 'no-store' });
     if (!res.ok) throw new Error(`Failed to fetch index: ${res.status}`);
     return res.json();
   }
 
   async fetchStaticPost(id) {
     try {
-      const res = await fetch(`facebook/data/posts/${id}.json`, { cache: 'no-store' });
+      const res = await fetch(`/facebook/data/posts/${id}.json`, { cache: 'no-store' });
       if (!res.ok) return null;
       return await res.json();
     } catch {
@@ -74,7 +74,8 @@ class FacebookFeed {
     return {
       id: post.id,
       caption: post.caption,
-      mediaUrl: post.image,
+      // Stored relative to the site root; /aktualnosci/ renders the same archive.
+      mediaUrl: post.image ? `/${post.image}` : null,
       videoId: post.videoId,
       permalink: post.permalink,
       timestamp: post.timestamp,
