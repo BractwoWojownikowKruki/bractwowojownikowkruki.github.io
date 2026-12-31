@@ -152,6 +152,11 @@ export function toFacebookPost(item: FacebookFeedItem): Post {
   };
 }
 
+// A post without text is left out, except for a video, which is worth showing on its own.
+export function toFacebookPosts(items: FacebookFeedItem[]): Post[] {
+  return items.map(toFacebookPost).filter(post => post.caption !== '' || post.media_type === 'VIDEO');
+}
+
 /**
  * Fetch posts from Facebook Graph API (from page)
  * Requires: FACEBOOK_PAGE_ACCESS_TOKEN env var - a Page Access Token, not a user token.
@@ -193,9 +198,7 @@ async function fetchFacebookPosts(): Promise<SocialMediaPosts> {
     }
 
     const feedData = await feedResponse.json();
-    const posts: Post[] = (feedData.data || [])
-      .filter((item: FacebookFeedItem) => Boolean(item.message))
-      .map(toFacebookPost);
+    const posts = toFacebookPosts(feedData.data || []);
 
     const result: SocialMediaPosts = {
       posts,

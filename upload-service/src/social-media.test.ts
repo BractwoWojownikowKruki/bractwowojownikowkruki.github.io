@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseIso8601Duration, toFacebookPost } from './social-media.ts';
+import { parseIso8601Duration, toFacebookPost, toFacebookPosts } from './social-media.ts';
 
 test('parseIso8601Duration formats minutes and seconds without a leading hour', () => {
   assert.equal(parseIso8601Duration('PT4M13S'), '4:13');
@@ -45,3 +45,14 @@ for (const [name, attachments] of [
     assert.equal('video_id' in post, false);
   });
 }
+
+test('toFacebookPosts keeps a video without text and drops other posts without text', () => {
+  const posts = toFacebookPosts([
+    { id: 'video', attachments: { data: [{ media_type: 'video', target: { id: '999' } }] } },
+    { id: 'photo', attachments: { data: [{ media_type: 'photo' }] } },
+    { id: 'empty' },
+    { id: 'text', message: 'Post' },
+  ]);
+  assert.deepEqual(posts.map(post => post.id), ['video', 'text']);
+  assert.equal(posts[0].caption, '');
+});
