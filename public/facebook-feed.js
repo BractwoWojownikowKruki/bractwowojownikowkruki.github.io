@@ -75,6 +75,7 @@ class FacebookFeed {
       id: post.id,
       caption: post.caption,
       mediaUrl: post.image,
+      videoId: post.videoId,
       permalink: post.permalink,
       timestamp: post.timestamp,
       likeCount: post.likeCount,
@@ -87,6 +88,7 @@ class FacebookFeed {
       id: post.id,
       caption: post.caption,
       mediaUrl: post.media_url,
+      videoId: post.video_id,
       permalink: post.permalink,
       timestamp: post.timestamp,
       likeCount: post.like_count ?? 0,
@@ -126,6 +128,10 @@ class FacebookFeed {
       </div>
     `;
     this.grid = document.getElementById('fb-posts-grid');
+    this.grid.addEventListener('click', event => {
+      const button = event.target.closest('.fb-post-play');
+      if (button) this.playVideo(button);
+    });
     document.getElementById('fb-load-more-btn').addEventListener('click', () => this.loadNextPage());
   }
 
@@ -181,8 +187,41 @@ class FacebookFeed {
     });
   }
 
+  // Facebook's player is only loaded once the visitor asks for it, so opening the page never
+  // contacts Facebook for the video. The player takes the proportions of the post's still
+  // frame (reels are vertical); without a frame it stays at the 16:9 default.
+  playVideo(button) {
+    const media = button.parentElement;
+    const image = media.querySelector('img');
+    const ratio = image && image.naturalHeight ? image.naturalWidth / image.naturalHeight : 16 / 9;
+    const width = Math.round(Math.min(media.clientWidth, 500 * ratio));
+    const videoUrl = `https://www.facebook.com/video.php?v=${button.dataset.videoId}`;
+    const player = document.createElement('iframe');
+    player.className = 'fb-post-player';
+    player.src = `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(videoUrl)}&show_text=false&autoplay=true&width=${width}`;
+    player.title = 'Film z Facebooka';
+    player.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+    player.allowFullscreen = true;
+    player.style.width = `${width}px`;
+    player.style.aspectRatio = String(ratio);
+    media.replaceChildren(player);
+  }
+
+  renderMedia({ mediaUrl, videoId }) {
+    if (!mediaUrl && !videoId) return '';
+    const image = mediaUrl ? `<img src="${this.escapeHtml(mediaUrl)}" alt="Post" loading="lazy" />` : '';
+    const play = videoId
+      ? `<button type="button" class="fb-post-play" data-video-id="${encodeURIComponent(videoId)}" aria-label="Odtwórz film"></button>`
+      : '';
+    return `
+          <div class="fb-post-media${videoId ? ' fb-post-media--video' : ''}">
+            ${image}${play}
+          </div>
+        `;
+  }
+
   renderPost(post) {
-    const { caption, mediaUrl, permalink, timestamp } = post;
+    const { caption, permalink, timestamp } = post;
     const date = new Date(timestamp);
     const dateStr = date.toLocaleDateString('pl-PL', {
       year: 'numeric',
@@ -198,11 +237,7 @@ class FacebookFeed {
         <a href="${safePermalink}" target="_blank" rel="noopener noreferrer" class="fb-post-date">
           ${this.escapeHtml(dateStr)}
         </a>
-        ${mediaUrl ? `
-          <div class="fb-post-media">
-            <img src="${this.escapeHtml(mediaUrl)}" alt="Post" loading="lazy" />
-          </div>
-        ` : ''}
+        ${this.renderMedia(post)}
         <a href="${safePermalink}" target="_blank" rel="noopener noreferrer" class="fb-post-engagement" aria-label="Zobacz post na Facebooku">
           <span class="fb-post-stat">${this.likeIconSvg()}</span>
           <span class="fb-post-fb-icon">${this.facebookIconSvg()}</span>

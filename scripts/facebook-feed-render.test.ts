@@ -39,3 +39,24 @@ test('Facebook post engagement shows the like icon without stale counts or comme
   assert.doesNotMatch(html, /M7\.9 20/);
   assert.equal((html.match(/class="fb-post-stat"/g) ?? []).length, 1);
 });
+
+const base = { caption: 'A post', permalink: 'https://facebook.com/post/1', timestamp: '2026-11-20T12:00:00Z' };
+
+test('a video post offers playback and loads no player before the click', () => {
+  const { html } = renderPost({ ...base, mediaUrl: 'frame.jpg', videoId: '999' });
+  assert.match(html, /class="fb-post-play" data-video-id="999"/);
+  assert.match(html, /<img src="frame.jpg"/);
+  assert.doesNotMatch(html, /<iframe|plugins\/video/);
+});
+
+test('a video post without a still frame can still be played', () => {
+  const { html } = renderPost({ ...base, mediaUrl: null, videoId: '999' });
+  assert.match(html, /fb-post-play/);
+  assert.doesNotMatch(html, /<img/);
+});
+
+test('a photo post has no play button', () => {
+  const { html } = renderPost({ ...base, mediaUrl: 'photo.jpg' });
+  assert.match(html, /<img src="photo.jpg"/);
+  assert.doesNotMatch(html, /fb-post-play/);
+});

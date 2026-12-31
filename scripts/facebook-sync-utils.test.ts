@@ -53,3 +53,9 @@ test('toStoredPost carries through like/comment counts when present', () => {
   assert.equal(stored.commentsCount, 2);
   assert.equal(stored.image, null);
 });
+
+test('toStoredPost keeps the video id of a video post and omits it for other posts', () => {
+  const remote = post('1', '2026-01-01T00:00:00Z');
+  assert.equal(toStoredPost({ ...remote, video_id: '999' }, null).videoId, '999');
+  assert.equal('videoId' in toStoredPost(remote, null), false);
+});
