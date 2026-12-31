@@ -3024,6 +3024,57 @@ button.nav-item {
   display: block;
 }
 
+.fb-post-media--video {
+  position: relative;
+  min-height: 200px;
+}
+
+/* Covers the whole still frame, so a click anywhere on it starts the video. */
+.fb-post-play {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.fb-post-play::before,
+.fb-post-play::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.fb-post-play::before {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.65);
+  border: 2px solid #fff;
+}
+
+.fb-post-play::after {
+  border-style: solid;
+  border-width: 14px 0 14px 22px;
+  border-color: transparent transparent transparent #fff;
+  margin-left: 4px;
+}
+
+.fb-post-play:hover::before,
+.fb-post-play:focus-visible::before {
+  background: var(--accent);
+}
+
+.fb-post-player {
+  max-width: 100%;
+  border: 0;
+  display: block;
+}
+
 .fb-post a.fb-post-engagement {
   display: flex;
   align-items: center;

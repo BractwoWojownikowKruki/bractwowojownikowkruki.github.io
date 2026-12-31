@@ -12,6 +12,7 @@ interface Post {
   caption: string;
   media_type: 'IMAGE' | 'VIDEO' | 'CAROUSEL';
   media_url: string;
+  video_id?: string;
   permalink: string;
   timestamp: string;
   like_count?: number;
@@ -121,6 +122,41 @@ async function fetchInstagramPosts(): Promise<SocialMediaPosts> {
   }
 }
 
+/** The fields fetchFacebookPosts requests for one entry of the page's feed. */
+export interface FacebookFeedItem {
+  id: string;
+  message?: string;
+  created_time?: string;
+  full_picture?: string;
+  permalink_url?: string;
+  attachments?: { data?: { media_type?: string; target?: { id?: string } }[] };
+  likes?: { summary?: { total_count?: number } };
+  comments?: { summary?: { total_count?: number } };
+}
+
+// full_picture is only a still frame for a video, so the video's own id is passed on for the
+// page to build Facebook's player from. A mixed album reports 'album' and stays a picture.
+export function toFacebookPost(item: FacebookFeedItem): Post {
+  const attachment = item.attachments?.data?.[0];
+  const videoId = attachment?.media_type === 'video' ? attachment.target?.id : undefined;
+  return {
+    id: item.id,
+    caption: item.message || '',
+    media_type: videoId ? 'VIDEO' : 'IMAGE',
+    media_url: item.full_picture || '',
+    ...(videoId ? { video_id: videoId } : {}),
+    permalink: item.permalink_url || `https://facebook.com/${item.id}`,
+    timestamp: item.created_time || new Date().toISOString(),
+    like_count: item.likes?.summary?.total_count ?? 0,
+    comments_count: item.comments?.summary?.total_count ?? 0,
+  };
+}
+
+// A post without text is left out, except for a video, which is worth showing on its own.
+export function toFacebookPosts(items: FacebookFeedItem[]): Post[] {
+  return items.map(toFacebookPost).filter(post => post.caption !== '' || post.media_type === 'VIDEO');
+}
+
 /**
  * Fetch posts from Facebook Graph API (from page)
  * Requires: FACEBOOK_PAGE_ACCESS_TOKEN env var - a Page Access Token, not a user token.
@@ -153,7 +189,7 @@ async function fetchFacebookPosts(): Promise<SocialMediaPosts> {
     // silently shrink /me/posts from its normal ~10-25 items down to just 1. .limit(0) asks for
     // the count only, which is cheap regardless of how many likes/comments a post has.
     const feedResponse = await fetch(
-      `https://graph.facebook.com/v18.0/me/posts?fields=id,message,created_time,full_picture,permalink_url,likes.limit(0).summary(true),comments.limit(0).summary(true)&limit=25&access_token=${token}`
+      `https://graph.facebook.com/v18.0/me/posts?fields=id,message,created_time,full_picture,permalink_url,attachments.limit(1){media_type,target{id}},likes.limit(0).summary(true),comments.limit(0).summary(true)&limit=25&access_token=${token}`
     );
 
     if (!feedResponse.ok) {
@@ -162,18 +198,7 @@ async function fetchFacebookPosts(): Promise<SocialMediaPosts> {
     }
 
     const feedData = await feedResponse.json();
-    const posts: Post[] = (feedData.data || [])
-      .filter((item: any) => Boolean(item.message))
-      .map((item: any) => ({
-        id: item.id,
-        caption: item.message || '',
-        media_type: 'IMAGE' as const,
-        media_url: item.full_picture || '',
-        permalink: item.permalink_url || `https://facebook.com/${item.id}`,
-        timestamp: item.created_time || new Date().toISOString(),
-        like_count: item.likes?.summary?.total_count ?? 0,
-        comments_count: item.comments?.summary?.total_count ?? 0,
-      }));
+    const posts = toFacebookPosts(feedData.data || []);
 
     const result: SocialMediaPosts = {
       posts,

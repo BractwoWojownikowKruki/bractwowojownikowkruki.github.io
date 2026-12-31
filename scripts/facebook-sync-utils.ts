@@ -8,6 +8,7 @@ export interface RemotePost {
   id: string;
   caption: string;
   media_url: string;
+  video_id?: string;
   permalink: string;
   timestamp: string;
   like_count?: number;
@@ -25,6 +26,7 @@ export interface StoredPost {
   permalink: string;
   timestamp: string;
   image: string | null;
+  videoId?: string;
   likeCount: number;
   commentsCount: number;
 }
@@ -50,6 +52,7 @@ export function toStoredPost(post: RemotePost, image: string | null): StoredPost
     permalink: post.permalink,
     timestamp: post.timestamp,
     image,
+    ...(post.video_id ? { videoId: post.video_id } : {}),
     likeCount: post.like_count ?? 0,
     commentsCount: post.comments_count ?? 0,
   };
